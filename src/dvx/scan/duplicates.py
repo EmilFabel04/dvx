@@ -12,6 +12,7 @@ from dvx.data import Example
 _WHITESPACE = re.compile(r"\s+")
 
 
+# total n count of examples, exact duplicates, near duplicates, and their fractions
 @dataclass(frozen=True)
 class DuplicateStats:
     n: int
@@ -21,11 +22,15 @@ class DuplicateStats:
     near_fraction: float
 
 
+# builds a standardized version of the text for comparison, using NFKC normalization, lowercasing,
+# collapsing whitespace, and stripping
 def normalize_text(s: str) -> str:
     """NFKC, lowercase, collapse whitespace to single spaces, strip."""
     return _WHITESPACE.sub(" ", unicodedata.normalize("NFKC", s).lower()).strip()
 
 
+# turns text into a compact "signature" using MinHash, which allows for efficient near-duplicate
+# detection
 def _minhash(text: str, shingle_words: int, num_perm: int) -> MinHash | None:
     words = text.split()
     if not words:
@@ -42,6 +47,9 @@ def _minhash(text: str, shingle_words: int, num_perm: int) -> MinHash | None:
     return mh
 
 
+# goes through the examples, normalizes the text, checks for exact duplicates using a set, and
+# checks for near duplicates using MinHashLSH. It returns a DuplicateStats object with counts and
+# fractions of duplicates.
 def duplicate_stats(
     examples: Sequence[Example],
     threshold: float = 0.8,

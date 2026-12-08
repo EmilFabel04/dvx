@@ -21,21 +21,27 @@ CAVEATS = (
 )
 
 
+# '1 example' or '3 examples': the number with thousands commas and the right singular or plural
 def _count(n: int, singular: str, plural: str | None = None) -> str:
     """'1 example', '3 examples' (thousands separated)."""
     return f"{n:,} {singular if n == 1 else plural or singular + 's'}"
 
 
+# turns a number into 1st, 2nd, 3rd, 4th and so on, for the noise threshold's percentile in the
+# novelty paragraph (the 10th by default)
 def _ordinal(x: float) -> str:
     n = round(x)
     suffix = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
     return f"{n}{suffix}"
 
 
+# the '95% CI low to high' text for one estimate; used wherever the report shows an interval
 def _ci(e: dict) -> str:
     return f"95% CI {e['ci_low']:+.1f} to {e['ci_high']:+.1f}"
 
 
+# writes a change in accuracy as '+1.2 pp (95% CI ...)' and adds a note when the interval
+# touches zero (no clear change) or sits wholly below it (a regression)
 def fmt_delta(e: dict) -> str:
     """Format an Estimate of a delta, in percentage points with its 95% CI; a CI that
     includes zero, or lies wholly below it, is labelled."""
@@ -47,6 +53,7 @@ def fmt_delta(e: dict) -> str:
     return text
 
 
+# the title line: model, dataset name and the start of the dataset fingerprint
 def _header(record: dict) -> str:
     d = record["dataset"]
     name = d.get("name") or PurePath(d["path"]).name  # schema 1 recorded the full path
@@ -54,6 +61,7 @@ def _header(record: dict) -> str:
     return f"Data Impact Report: {model} on {name} (fingerprint {d['fingerprint'][:12]})"
 
 
+# the main result in one line: data-specific gain on target benchmarks; None if no training ran
 def _headline(record: dict) -> str | None:
     impact = record["results"].get("impact")
     if not impact:
@@ -63,11 +71,13 @@ def _headline(record: dict) -> str | None:
     )
 
 
+# 'one training seed' or 'N training seeds', for the regression lines
 def _seeds(record: dict) -> str:
     n = len(record["seeds"])
     return "one training seed" if n == 1 else f"{n} training seeds"
 
 
+# one line for each benchmark group where the tuned model did clearly worse than the control
 def _regression_lines(record: dict) -> list[str]:
     """One line per group whose data-specific delta is wholly below zero."""
     impact = record["results"].get("impact")
@@ -84,6 +94,7 @@ def _regression_lines(record: dict) -> list[str]:
     return lines
 
 
+# the note shown when the run stopped because the base model was not above chance; else None
 def _stop_line(record: dict) -> str | None:
     if record["status"] != "stopped_baseline":
         return None
@@ -94,6 +105,7 @@ def _stop_line(record: dict) -> str | None:
     )
 
 
+# a warning when dataset examples overlap benchmark items, with counts per benchmark; else None
 def _contamination_warning(record: dict) -> str | None:
     c = record["results"].get("contamination")
     if not c or c["n_flagged"] <= 0:
@@ -106,6 +118,7 @@ def _contamination_warning(record: dict) -> str | None:
     )
 
 
+# says how many training examples were cut to max_seq_len for each arm; None if none were
 def _truncation_line(record: dict) -> str | None:
     impact = record["results"].get("impact")
     if not impact:
@@ -114,11 +127,10 @@ def _truncation_line(record: dict) -> str | None:
     if tuned <= 0 and control <= 0:
         return None
     max_len = record["config"]["train"]["max_seq_len"]
-    return (
-        f"Training examples truncated to {max_len} tokens: tuned {tuned:,}, control {control:,}."
-    )
+    return f"Training examples truncated to {max_len} tokens: tuned {tuned:,}, control {control:,}."
 
 
+# says how many evaluation prompts were cut to fit, per benchmark; None if none were
 def _eval_truncation_line(record: dict) -> str | None:
     ev = record.get("evaluation")
     cut = {b: n for b, n in (ev or {}).get("n_truncated", {}).items() if n > 0}
@@ -131,6 +143,7 @@ def _eval_truncation_line(record: dict) -> str | None:
     )
 
 
+# notes for when the scan or the training used only a sample of the dataset, not all of it
 def _sample_notes(record: dict) -> list[str]:
     d = record["dataset"]
     notes = []
@@ -142,6 +155,7 @@ def _sample_notes(record: dict) -> list[str]:
     return notes
 
 
+# one line of run details: domain, suite version, profile, dataset, model revision and seeds
 def _context_line(record: dict) -> str:
     m, d = record["model"], record["dataset"]
     ev = record.get("evaluation")
@@ -154,6 +168,8 @@ def _context_line(record: dict) -> str:
     )
 
 
+# the Markdown table of accuracy change per benchmark group, three ways: against the control,
+# against the untuned base model, and control vs base (the answer-format effect)
 def _side_effects_table(impact: dict) -> list[str]:
     header = (
         "| Group | Data-specific (tuned − control) | Raw (tuned − base) "
@@ -166,6 +182,7 @@ def _side_effects_table(impact: dict) -> list[str]:
     return lines
 
 
+# the Markdown table of accuracy per benchmark for the base, control and tuned models
 def _per_benchmark_table(impact: dict) -> list[str]:
     acc = impact["per_benchmark_accuracy"]
     lines = ["| Benchmark | Base | Control | Tuned |", "|---|---|---|---|"]
@@ -177,6 +194,8 @@ def _per_benchmark_table(impact: dict) -> list[str]:
     return lines
 
 
+# the paragraphs for the novelty check (known, learnable or noise examples), or why it
+# could not give a result; used in the Data checks section of the report
 def _novelty_lines(novelty: dict) -> list[str]:
     """Paragraphs: the bucket mix only when the gate passed, else the reason; either way the
     reliability, reference, thresholds, loss quartiles and example items."""
@@ -227,12 +246,15 @@ def _novelty_lines(novelty: dict) -> list[str]:
             "Example items:" if ok else "Example items, as the unreliable rule buckets them:"
         )
         out.append(
-            "\n".join(f'- {b}, line {e["line"]}: "{e["prompt"]}" → "{e["response"]}"'
-                      for b, e in shown)
+            "\n".join(
+                f'- {b}, line {e["line"]}: "{e["prompt"]}" → "{e["response"]}"' for b, e in shown
+            )
         )
     return out
 
 
+# the paragraphs for the prior-exposure check: how many examples the model seems to have
+# seen before, plus caveats; says why instead if the check was inconclusive
 def _exposure_lines(exposure: dict) -> list[str]:
     if exposure["status"] != "ok":
         return [f"Prior exposure: inconclusive ({exposure['reason']})."]
@@ -249,11 +271,14 @@ def _exposure_lines(exposure: dict) -> list[str]:
     ]
 
 
+# one line giving the exact and near duplicate fractions; used by the report and the summary
 def _duplicates_line(d: dict) -> str:
     exact, near = d["exact_fraction"], d["near_fraction"]
     return f"Exact duplicates: {exact:.1%} · near duplicates: {near:.1%}"
 
 
+# the paragraphs of the Baseline section: the base model's margin over chance, and chance
+# levels per benchmark
 def _baseline_lines(record: dict) -> list[str]:
     """Paragraphs of the Baseline section. The chance notes go here only when there is no
     per-benchmark table to put them under."""
@@ -275,6 +300,8 @@ def _baseline_lines(record: dict) -> list[str]:
     return out
 
 
+# notes for target benchmarks where the base model scored at or below chance, since gains
+# on those can't be trusted
 def _chance_notes(record: dict) -> list[str]:
     baseline = record["results"].get("baseline")
     if not baseline:
@@ -295,6 +322,7 @@ def _chance_notes(record: dict) -> list[str]:
     return lines
 
 
+# collects the contamination and truncation warnings that apply to this run
 def _warnings(record: dict) -> list[str]:
     lines = (
         _contamination_warning(record),
@@ -304,6 +332,7 @@ def _warnings(record: dict) -> list[str]:
     return [line for line in lines if line]
 
 
+# builds the whole report.md text from the run record; written by the pipeline and the CLI
 def render_report(record: dict) -> str:
     """Render the full Markdown report."""
     results = record["results"]
@@ -348,6 +377,7 @@ def render_report(record: dict) -> str:
     return "\n".join(out)
 
 
+# one line each for the novelty, exposure and duplicates results, for the terminal summary
 def _summary_checks(results: dict) -> list[str]:
     """One line each for novelty, exposure and duplicates (or why they are inconclusive)."""
     out = []
@@ -379,6 +409,7 @@ def _summary_checks(results: dict) -> list[str]:
     return out
 
 
+# builds the short summary printed to the terminal after a run or a report command
 def render_summary(record: dict) -> str:
     """Render the short terminal summary: header, headline, side effects, warnings, and
     one line per data check."""

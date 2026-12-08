@@ -14,6 +14,8 @@ from dvx.prompting import encode_prompt_text, render_mcq
 PROTOCOL = f"plain-text {N_SHOTS}-shot log-likelihood letter scoring"
 
 
+# the result of scoring a list of items: what the model picked, whether each pick was right,
+# and how many prompts had to be cut to fit
 @dataclass(frozen=True)
 class MCQScores:
     """Per item, in input order: the predicted option index and whether it is the answer.
@@ -24,6 +26,8 @@ class MCQScores:
     n_truncated: int
 
 
+# finds the single token for each answer letter (A, B, ...) as it appears after 'Answer:',
+# and raises an error if a letter takes more than one token
 def letter_token_ids(tokenizer: PreTrainedTokenizerBase, n: int) -> list[int]:
     """Token id of " A", " B", ... for the first n letters, as each follows "Answer:".
 
@@ -41,6 +45,8 @@ def letter_token_ids(tokenizer: PreTrainedTokenizerBase, n: int) -> list[int]:
     return out
 
 
+# runs the model on each question's few-shot prompt and picks the answer letter it finds
+# most likely; the pipeline's _evaluate uses it on the base, control and tuned models
 @torch.no_grad()
 def score_mcq(
     model: PreTrainedModel,
@@ -75,9 +81,11 @@ def score_mcq(
         mask = torch.tensor(
             [[0] * (width - len(seqs[i])) + [1] * len(seqs[i]) for i in idx], device=device
         )
-        last = model(
-            input_ids=ids, attention_mask=mask, logits_to_keep=1, use_cache=False
-        ).logits[:, -1].float()
+        last = (
+            model(input_ids=ids, attention_mask=mask, logits_to_keep=1, use_cache=False)
+            .logits[:, -1]
+            .float()
+        )
         for row, i in enumerate(idx):
             option_ids = torch.tensor(letters[len(items[i].options)], device=device)
             predicted[i] = int(torch.argmax(last[row, option_ids]).item())

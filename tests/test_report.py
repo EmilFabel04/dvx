@@ -111,9 +111,7 @@ def test_summary_has_one_line_per_side_effect_group():
     s = render_summary(_regressed()).splitlines()
     assert "Side effects (data-specific, tuned − control):" in s
     assert "  adjacent: -3.8 pp (95% CI -7.5 to -0.4) — regression" in s
-    assert (
-        "  side_effect: -2.0 pp (95% CI -4.0 to +0.5) — not distinguishable from zero"
-    ) in s
+    assert ("  side_effect: -2.0 pp (95% CI -4.0 to +0.5) — not distinguishable from zero") in s
 
 
 def test_per_benchmark_table():
@@ -166,8 +164,7 @@ def test_novelty_shows_reliability_reference_thresholds_quartiles_examples():
 
 def test_inconclusive_novelty_hides_the_mix_but_shows_its_reliability():
     reason = (
-        "the reference loss is below the target loss on only 0.7% of examples "
-        "(gate: at least 50%)"
+        "the reference loss is below the target loss on only 0.7% of examples (gate: at least 50%)"
     )
     rec = sample_record(
         results={

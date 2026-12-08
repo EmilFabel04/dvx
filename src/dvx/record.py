@@ -20,6 +20,8 @@ SCHEMA_VERSION = 2
 _PACKAGE_DIR = Path(dvx.__file__).resolve().parent
 
 
+# everything saved about one run: dataset, model, config, results and environment; written to
+# record.json
 @dataclass
 class RunRecord:
     schema_version: int
@@ -40,10 +42,12 @@ class RunRecord:
     evaluation: dict | None = None  # added in schema 2; None for a scan
 
 
+# builds the run's id: the start time plus the first 8 characters of the dataset fingerprint
 def new_run_id(now: datetime, fingerprint: str) -> str:
     return f"{now:%Y%m%d-%H%M%S}-{fingerprint[:8]}"
 
 
+# runs a git command inside the dvx source folder and returns its output, stripped
 def _git(*args: str) -> str:
     return subprocess.run(
         ["git", "-C", str(_PACKAGE_DIR), *args],
@@ -54,6 +58,8 @@ def _git(*args: str) -> str:
     ).stdout.strip()
 
 
+# finds which dvx code produced a run (git commit, and whether it had uncommitted changes), for the
+# record
 def engine_source() -> dict:
     """The git commit of the dvx source tree and whether it has uncommitted changes.
 
@@ -69,6 +75,7 @@ def engine_source() -> dict:
         return {"commit": None, "dirty": None}
 
 
+# reads the processor name for the record: sysctl on a Mac, /proc/cpuinfo on Linux
 def _chip() -> str | None:
     """The CPU or SoC name, e.g. "Apple M5"; None if it can't be read."""
     try:
@@ -85,6 +92,7 @@ def _chip() -> str | None:
     return platform.processor() or None
 
 
+# total memory of the machine in bytes (page size times page count); None if the system won't say
 def _ram_bytes() -> int | None:
     try:
         return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
@@ -92,6 +100,7 @@ def _ram_bytes() -> int | None:
         return None
 
 
+# names the device the run used for the record: the GPU for CUDA, otherwise the chip
 def _device_name(device: str, chip: str | None) -> str | None:
     """The CUDA device name; for MPS and CPU, the chip (torch names no MPS device)."""
     if device == "cuda":
@@ -101,6 +110,7 @@ def _device_name(device: str, chip: str | None) -> str | None:
     return chip
 
 
+# gathers library versions, the dvx commit and the hardware into the `env` section of the record
 def env_info(device: str) -> dict:
     """Library versions, the dvx source commit, and the hardware the run used."""
     source = engine_source()
@@ -123,6 +133,7 @@ def env_info(device: str) -> dict:
     }
 
 
+# writes record.json for a run via a temp file and a swap, so it only appears once complete
 def save_record(record: RunRecord, run_dir: Path) -> Path:
     run_dir = Path(run_dir)
     text = json.dumps(asdict(record), indent=2, sort_keys=True, allow_nan=False)
@@ -134,6 +145,7 @@ def save_record(record: RunRecord, run_dir: Path) -> Path:
     return path
 
 
+# adds a run as one line to the shared corpus file; refuses a run_id that is already there
 def append_to_corpus(record: RunRecord, corpus_path: Path) -> None:
     corpus_path = Path(corpus_path)
     line = json.dumps(asdict(record), sort_keys=True, allow_nan=False)
@@ -145,6 +157,7 @@ def append_to_corpus(record: RunRecord, corpus_path: Path) -> None:
         f.write(line + "\n")
 
 
+# true if these bytes are valid JSON; used to spot a half-written last line in the corpus
 def _parses(raw: bytes) -> bool:
     try:
         json.loads(raw)
@@ -153,6 +166,7 @@ def _parses(raw: bytes) -> bool:
     return True
 
 
+# readies the corpus file for an append: cuts a half-written last line, or adds a missing newline
 def _end_after_last_record(corpus_path: Path) -> None:
     """Make the next append start on a fresh line after the last complete record.
 
@@ -172,6 +186,7 @@ def _end_after_last_record(corpus_path: Path) -> None:
             f.write(b"\n")
 
 
+# reads every run in the corpus file as a list of dicts; an empty list if the file doesn't exist
 def read_corpus(corpus_path: Path) -> list[dict]:
     """All records in the corpus, in order.
 

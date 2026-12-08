@@ -13,15 +13,20 @@ from dvx.prompting import IGNORE, encode_sft, padded_width
 _CHUNK = 32  # sequence positions projected to the vocabulary, and upcast, at a time
 
 
+# pads every list in seqs with `value` up to `width` and turns them into one tensor
 def _pad(seqs: list[list[int]], value: int, width: int, device: torch.device) -> torch.Tensor:
     return torch.tensor([s + [value] * (width - len(s)) for s in seqs], device=device)
 
 
+# groups example indices into batches of similar length, so each batch needs less padding
 def _length_sorted_batches(lengths: list[int], batch_size: int) -> list[list[int]]:
     order = sorted(range(len(lengths)), key=lambda i: lengths[i])
     return [order[i : i + batch_size] for i in range(0, len(order), batch_size)]
 
 
+# for each position, the log-probability the model gave to the token that actually came
+# next; split-head models (see split_decoder_head) go in chunks so the full vocabulary scores
+# never sit in memory at once
 def _target_logprobs(
     model: PreTrainedModel, input_ids: torch.Tensor, attention_mask: torch.Tensor
 ) -> torch.Tensor:
@@ -53,6 +58,8 @@ def _target_logprobs(
     return torch.cat(parts, dim=1)
 
 
+# average loss per response token for each example, scored by the given model; the scan
+# steps use it on the target and reference models, and novelty compares the two
 @torch.no_grad()
 def response_losses(
     model: PreTrainedModel,
@@ -83,6 +90,8 @@ def response_losses(
     return out
 
 
+# log-probability of every token in each text; the scan step turns these into min-k%
+# scores, which the exposure estimate uses
 @torch.no_grad()
 def token_logprobs(
     model: PreTrainedModel,

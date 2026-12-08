@@ -8,6 +8,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 
+# saves JSON so a crash can't leave a half-written file: writes a temp file, then swaps it into
+# place
 def write_json_atomic(path: Path, obj: object, *, indent: int | None = None) -> None:
     """Write `obj` as strict JSON via a `.tmp` file and `os.replace`: never half-written."""
     tmp = path.with_name(path.name + ".tmp")
@@ -15,6 +17,7 @@ def write_json_atomic(path: Path, obj: object, *, indent: int | None = None) -> 
     os.replace(tmp, path)
 
 
+# runs one pipeline step, or reuses its saved result when a resumed run already finished it
 def cached_step(run_dir: Path, name: str, fn: Callable[[], dict]) -> dict:
     """Return the saved output of step `name`, or run `fn` and save its output.
 
@@ -38,5 +41,6 @@ def cached_step(run_dir: Path, name: str, fn: Callable[[], dict]) -> dict:
     return out
 
 
+# prints one status line to stderr, so a long run shows which step it is on
 def _progress(message: str) -> None:
     print(f"dvx: {message}", file=sys.stderr, flush=True)

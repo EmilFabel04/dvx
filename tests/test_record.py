@@ -21,11 +21,20 @@ from dvx.record import (
 
 def make_record(run_id="20261030-210509-abcdef01"):
     return RunRecord(
-        schema_version=SCHEMA_VERSION, run_id=run_id,
-        created_at="2026-10-30T21:05:09", status="complete",
-        engine_version="0.1.0", profile="quick", domain="general", suite_version="1",
-        env={"python": "3"}, dataset={"path": "d.jsonl"}, model={"id": "m"},
-        seeds=[0, 1], config={"lr": 1e-4}, results={"duplicates": {"n": 1}},
+        schema_version=SCHEMA_VERSION,
+        run_id=run_id,
+        created_at="2026-10-30T21:05:09",
+        status="complete",
+        engine_version="0.1.0",
+        profile="quick",
+        domain="general",
+        suite_version="1",
+        env={"python": "3"},
+        dataset={"path": "d.jsonl"},
+        model={"id": "m"},
+        seeds=[0, 1],
+        config={"lr": 1e-4},
+        results={"duplicates": {"n": 1}},
         compute={"steps": {}},
     )
 
@@ -39,8 +48,10 @@ def test_schema_v2_and_v1_records_still_load():
 
 
 def test_run_id():
-    assert new_run_id(datetime(2026, 10, 30, 21, 5, 9), "abcdef0123" + "0" * 54) \
+    assert (
+        new_run_id(datetime(2026, 10, 30, 21, 5, 9), "abcdef0123" + "0" * 54)
         == "20261030-210509-abcdef01"
+    )
 
 
 def test_roundtrip(tmp_path):
