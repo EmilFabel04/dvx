@@ -14,6 +14,8 @@ from dvx.prompting import encode_prompt_text, render_mcq
 PROTOCOL = f"plain-text {N_SHOTS}-shot log-likelihood letter scoring"
 
 
+# the result of scoring a list of items: what the model picked, whether each pick was right,
+# and how many prompts had to be cut to fit
 @dataclass(frozen=True)
 class MCQScores:
     """Per item, in input order: the predicted option index and whether it is the answer.
@@ -24,6 +26,8 @@ class MCQScores:
     n_truncated: int
 
 
+# finds the single token for each answer letter (A, B, ...) as it appears after 'Answer:',
+# and raises an error if a letter takes more than one token
 def letter_token_ids(tokenizer: PreTrainedTokenizerBase, n: int) -> list[int]:
     """Token id of " A", " B", ... for the first n letters, as each follows "Answer:".
 
@@ -41,6 +45,8 @@ def letter_token_ids(tokenizer: PreTrainedTokenizerBase, n: int) -> list[int]:
     return out
 
 
+# runs the model on each question's few-shot prompt and picks the answer letter it finds
+# most likely; used by the evaluation step on the base, control and tuned models
 @torch.no_grad()
 def score_mcq(
     model: PreTrainedModel,

@@ -19,6 +19,7 @@ MIN_PHRASE_WORDS = 6
 MIN_COVERAGE = 0.5
 
 
+# how many dataset examples contain benchmark items, which lines, and the count per benchmark
 @dataclass(frozen=True)
 class ContaminationResult:
     n_flagged: int
@@ -27,19 +28,24 @@ class ContaminationResult:
     ngram: int
 
 
+# lowercases and cleans text into a list of words, dropping option labels like 'A.' and punctuation
 def _words(text: str) -> list[str]:
     """Normalized words, with option labels and punctuation removed."""
     return _PUNCT.sub(" ", _OPTION_LABEL.sub(" ", normalize_text(text))).split()
 
 
+# every run of n words in a row from the list, as a set
 def _ngrams(words: list[str], n: int) -> set[tuple[str, ...]]:
     return {tuple(words[i : i + n]) for i in range(len(words) - n + 1)}
 
 
+# joins words with spaces on both ends so a whole-word match can be done with 'in'
 def _padded(words: list[str]) -> str:
     return " " + " ".join(words) + " "
 
 
+# finds dataset examples that contain a benchmark question, by shared runs of 13 words or by
+# the question appearing as a phrase; the pipeline's contamination step calls it
 def find_contamination(
     examples: Sequence[Example], items: Sequence[MCQItem], n: int = 13
 ) -> ContaminationResult:
