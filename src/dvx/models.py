@@ -69,9 +69,9 @@ def pick_device() -> str:
     return "cpu"
 
 
-# downloads the model and tokenizer from the Hugging Face hub, sets the pad token if missing, moves
-# the model to the specified device, and returns both the model and tokenizer. The dtype is set to
-# float32 for CPU and bfloat16 for GPU unless specified otherwise.
+# loads the model and tokenizer from the Hugging Face hub or a local folder, sets the pad token if
+# missing, moves the model to the specified device, and returns both the model and tokenizer. The
+# dtype is set to float32 for CPU and bfloat16 for GPU unless specified otherwise.
 def load_model(
     model_id: str, revision: str | None, device: str, dtype: torch.dtype | None = None
 ) -> tuple[PreTrainedModel, PreTrainedTokenizerBase]:

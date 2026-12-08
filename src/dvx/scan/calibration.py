@@ -111,7 +111,8 @@ def _near(timestamp: str | None, start: date) -> bool:
 
 
 # walks Wikipedia's page-creation log from one start date, page by page, collecting article
-# intros not already used until it has `quota` texts or runs out of pages
+# intros not already used until it has `quota` texts, the log ends, or MAX_PAGES_PER_START pages
+# have been read
 def _texts_from(start: date, quota: int, fetch_json, used: set[str]) -> list[str]:
     texts: list[str] = []
     cont: str | None = None

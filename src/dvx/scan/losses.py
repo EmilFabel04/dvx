@@ -25,7 +25,8 @@ def _length_sorted_batches(lengths: list[int], batch_size: int) -> list[list[int
 
 
 # for each position, the log-probability the model gave to the token that actually came
-# next; done in chunks so the full vocabulary scores never sit in memory at once
+# next; split-head models (see split_decoder_head) go in chunks so the full vocabulary scores
+# never sit in memory at once
 def _target_logprobs(
     model: PreTrainedModel, input_ids: torch.Tensor, attention_mask: torch.Tensor
 ) -> torch.Tensor:

@@ -87,8 +87,8 @@ def padded_width(longest: int, max_len: int) -> int:
 
 
 # Encode a single example for supervised fine-tuning, returning the input_ids, labels, and whether
-# it was truncated. The prompt gets IGNORE labels, so only the response is learned from. If the
-# total is over max_len, the response is cut to 3/4 of it and the prompt loses its start.
+# it was truncated. The prompt gets IGNORE labels, so only the response is learned from. If too
+# long, a response over 3/4 of max_len is cut to that, then the prompt loses its start if needed.
 def encode_sft(tokenizer: PreTrainedTokenizerBase, ex: Example, max_len: int) -> EncodedExample:
     if max_len < MIN_MAX_LEN:
         raise ValueError(f"max_len must be at least {MIN_MAX_LEN}, got {max_len}")

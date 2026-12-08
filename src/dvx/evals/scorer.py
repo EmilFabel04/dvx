@@ -46,7 +46,7 @@ def letter_token_ids(tokenizer: PreTrainedTokenizerBase, n: int) -> list[int]:
 
 
 # runs the model on each question's few-shot prompt and picks the answer letter it finds
-# most likely; used by the evaluation step on the base, control and tuned models
+# most likely; the pipeline's _evaluate uses it on the base, control and tuned models
 @torch.no_grad()
 def score_mcq(
     model: PreTrainedModel,

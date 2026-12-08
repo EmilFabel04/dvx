@@ -44,8 +44,9 @@ def _padded(words: list[str]) -> str:
     return " " + " ".join(words) + " "
 
 
-# finds dataset examples that contain a benchmark question, by shared runs of 13 words or by
-# the question appearing as a phrase; the pipeline's contamination step calls it
+# finds dataset examples that contain a benchmark item: at least half of the item's n-word runs
+# (n is 13 by default), or a short question found as a phrase along with an option (exact rules
+# in the docstring); the pipeline's contamination step calls it
 def find_contamination(
     examples: Sequence[Example], items: Sequence[MCQItem], n: int = 13
 ) -> ContaminationResult:

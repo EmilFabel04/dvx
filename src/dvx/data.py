@@ -51,7 +51,7 @@ def _parse_messages(messages: object, n: int) -> tuple[str | None, object, objec
     raise DatasetFormatError(f"line {n}: {_MISSING}")
 
 
-# catches specific kind of broken text that can't be converted back to UTF-8 bytes
+# catches a specific kind of broken text that can't be converted back to UTF-8 bytes
 def _is_valid_unicode(text: str) -> bool:
     """False if json.loads left a lone surrogate (an unpaired \\ud800-\\udfff escape)."""
     try:

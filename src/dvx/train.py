@@ -65,8 +65,9 @@ def _chunk_nll_sum(head: nn.Module, hidden: torch.Tensor, targets: torch.Tensor)
     )
 
 
-# the loss for one micro-batch: mean next-token loss over the response tokens only; most models
-# go in chunks so the full vocabulary scores never sit in memory at once
+# the loss for one micro-batch: mean next-token loss over the response tokens only; split-head
+# models (see split_decoder_head) go in chunks so the full vocabulary scores never sit in memory
+# at once
 def _sft_loss(
     model: PreTrainedModel,
     input_ids: torch.Tensor,

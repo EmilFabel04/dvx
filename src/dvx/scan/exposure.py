@@ -62,6 +62,7 @@ def _finite(values) -> np.ndarray:
 
 # picks the score cutoff that best splits the seen from the unseen calibration texts, then
 # reports what fraction of the dataset scores at or above it; inconclusive if the split is weak
+# or the seen, unseen or dataset scores have no usable (non-NaN) values
 def assess_exposure(
     dataset_scores, seen_scores, unseen_scores, min_auc: float = 0.6
 ) -> ExposureResult:

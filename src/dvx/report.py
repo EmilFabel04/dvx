@@ -27,7 +27,8 @@ def _count(n: int, singular: str, plural: str | None = None) -> str:
     return f"{n:,} {singular if n == 1 else plural or singular + 's'}"
 
 
-# turns a number into 1st, 2nd, 3rd, 4th and so on, for 'the 95th percentile' in the report
+# turns a number into 1st, 2nd, 3rd, 4th and so on, for the noise threshold's percentile in the
+# novelty paragraph (the 10th by default)
 def _ordinal(x: float) -> str:
     n = round(x)
     suffix = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")

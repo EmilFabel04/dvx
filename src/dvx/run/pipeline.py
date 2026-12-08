@@ -144,7 +144,8 @@ class _Run:
         return self.outputs[name]
 
 
-# the full run (scan, then tuned and control fine-tunes); used by `dvx run`
+# a whole run: the scan, the base model's eval and baseline check, then the tuned and control
+# fine-tunes; used by `dvx run`
 def start_run(
     req: RunRequest,
     *,
@@ -546,14 +547,15 @@ def _scan_reference_step(run: _Run, scan: list[Example]) -> dict:
         }
 
 
-# quick-run step: scores the untouched model on the benchmarks; the baseline for the deltas
+# run step (not in a scan): scores the untouched model on the benchmarks; the baseline check
+# and the deltas use it
 def _eval_base_step(run: _Run) -> dict:
     with _loaded(run.req.model_id, run.req.revision, run.device) as (model, tok):
         return _evaluate(run, model, tok)
 
 
-# quick-run step, run twice (on the user's data and the control set): fine-tunes a fresh
-# copy of the model with LoRA, then scores it on the benchmarks
+# run step (not in a scan), done twice (on the user's data and the control set): fine-tunes a
+# fresh copy of the model with LoRA, then scores it on the benchmarks
 def _finetune_step(run: _Run, examples: list[Example]) -> dict:
     # A fresh target every time: peft wraps the model in place.
     with _loaded(run.req.model_id, run.req.revision, run.device) as (model, tok):
@@ -595,7 +597,7 @@ def _calibration_texts(run: _Run) -> tuple[CalibrationSet | None, str | None]:
 
 
 # scores each example by its response loss; used by both scan model steps (target and
-# reference) and saved as plain numbers
+# reference); a non-finite loss is saved as null
 def _losses(run: _Run, model, tok, examples: list[Example]) -> list[float | None]:
     """Response losses; a non-finite one is stored as JSON null (classify excludes it)."""
     losses = response_losses(
@@ -663,8 +665,8 @@ def _reference_skip(req: RunRequest, scan: list[Example]) -> str | None:
     return None
 
 
-# compares target and reference losses to label each example known or new; runs in
-# _execute right after the reference step
+# compares target and reference losses to sort each example into known, learnable or noise;
+# runs in _execute right after the reference step
 def _novelty(run: _Run, target: dict, ref: dict) -> NoveltyResult:
     cfg = run.profile.scan
     return classify(
@@ -720,8 +722,8 @@ def _baseline(run: _Run, correct: dict[str, list[bool]]) -> BaselineCheck:
     return baseline_check(_arrays(correct, names), chance, run.profile.baseline_margin)
 
 
-# the final step of a full run: compares base, control and tuned accuracy with bootstrap
-# confidence intervals; the main number is tuned versus control
+# the last stage of a run, after both fine-tunes (not a cached step): compares base, control and
+# tuned accuracy with bootstrap confidence intervals; the main number is tuned versus control
 def _impact(run: _Run, base: dict, tuned: dict, control: dict) -> dict:
     n_boot = run.profile.bootstrap_samples
     arms = {"base": base["correct"], "control": control["correct"], "tuned": tuned["correct"]}
@@ -774,7 +776,7 @@ def _evaluation(run: _Run) -> dict | None:
     }
 
 
-# adds up the time per step and the training tokens and FLOPs, for the record
+# lists the time each step took and totals the training tokens and FLOPs, for the record
 def _compute(run: _Run) -> dict:
     trained = [out["train"] for out in run.outputs.values() if "train" in out]
     return {

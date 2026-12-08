@@ -16,7 +16,7 @@ EXAMPLE_CHARS = 80
 
 # everything the novelty step produces: a bucket per example, the counts and fractions, and
 # reliability checks. An "inconclusive" result usually still carries its bucket counts and
-# fractions (empty only if no losses were finite), so anything reading them must check `status`
+# fractions (empty when no example or no mismatched pair has finite losses), so check `status`
 @dataclass(frozen=True)
 class NoveltyResult:
     """Bucket labels per scanned example, plus how far the reference model can be trusted.
@@ -48,8 +48,9 @@ class NoveltyResult:
         return out
 
 
-# builds test pairs where an example's prompt gets another example's response; the
-# reference model should find these worse, which tells us whether it can be trusted
+# builds test pairs where an example's prompt gets another example's response; the reference
+# model should find these worse (a check on whether it can be trusted), and their losses also
+# set the noise cutoff
 def mismatched_pairs(examples: list[Example], n: int, seed: int) -> tuple[list[Example], list[int]]:
     """Up to n examples, each with another sampled example's response.
 
@@ -79,9 +80,9 @@ def _quartiles(values: np.ndarray) -> list[float]:
     return [float(q) for q in np.percentile(values, [25, 50, 75])]
 
 
-# labels each example noise, known or learnable from its target and reference losses, then
-# checks the reference model is reliable enough. An "inconclusive" result usually still has
-# counts and fractions (empty if no losses were finite), so check `status` before reading them
+# labels each example noise, known or learnable from its target and reference losses, then checks
+# the reference model is reliable enough. An "inconclusive" result usually keeps its counts and
+# fractions (empty if no example or no mismatched pair has finite losses): check `status` first
 def classify(
     target: list[float],
     reference: list[float],

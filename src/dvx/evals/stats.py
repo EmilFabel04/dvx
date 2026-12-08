@@ -30,8 +30,8 @@ class BaselineCheck:
     chance_pp: dict[str, float]
 
 
-# averages accuracy across benchmarks and gets a 95% interval by resampling each benchmark's
-# questions many times; shared by group_accuracy and paired_delta
+# averages per-question values (accuracy, or a change in it) across benchmarks and gets a 95%
+# interval by resampling each benchmark's questions; shared by group_accuracy and paired_delta
 def _bootstrap(per_item: dict[str, np.ndarray], n_boot: int, seed: int) -> Estimate:
     """Macro-average (x100) of per-item values; resample within each benchmark independently."""
     rng = np.random.default_rng(seed)
