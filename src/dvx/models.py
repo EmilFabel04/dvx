@@ -53,7 +53,7 @@ REGISTRY: dict[str, ModelInfo] = {
 
 
 # looks up a model in the registry and returns its ModelInfo; if not found, returns a ModelInfo with
-# unknown family and None for other fields
+# the given model id, unknown family and None for the other fields
 def model_info(model_id: str) -> ModelInfo:
     if model_id in REGISTRY:
         return REGISTRY[model_id]
