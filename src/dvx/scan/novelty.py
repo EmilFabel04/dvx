@@ -15,8 +15,8 @@ EXAMPLE_CHARS = 80
 
 
 # everything the novelty step produces: a bucket per example, the counts and fractions, and
-# reliability checks. An "inconclusive" result still carries its bucket counts and fractions,
-# so anything reading them must check `status` first
+# reliability checks. An "inconclusive" result usually still carries its bucket counts and
+# fractions (empty only if no losses were finite), so anything reading them must check `status`
 @dataclass(frozen=True)
 class NoveltyResult:
     """Bucket labels per scanned example, plus how far the reference model can be trusted.
@@ -80,8 +80,8 @@ def _quartiles(values: np.ndarray) -> list[float]:
 
 
 # labels each example noise, known or learnable from its target and reference losses, then
-# checks the reference model is reliable enough. An "inconclusive" result still carries its
-# bucket counts and fractions, so check `status` before reading them; called by the pipeline
+# checks the reference model is reliable enough. An "inconclusive" result usually still has
+# counts and fractions (empty if no losses were finite), so check `status` before reading them
 def classify(
     target: list[float],
     reference: list[float],
