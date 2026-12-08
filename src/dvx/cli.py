@@ -20,6 +20,7 @@ from dvx.run.pipeline import RunRequest, resume_run, run_scan, start_run
 USER_ERRORS = (DvxUserError, FileNotFoundError, FileExistsError)
 
 
+# argparse type for dates: checks YYYY-MM-DD and gives a clear error if it is wrong
 def _iso_date(text: str) -> str:
     try:
         return date.fromisoformat(text).isoformat()
@@ -27,10 +28,12 @@ def _iso_date(text: str) -> str:
         raise argparse.ArgumentTypeError(f"expected YYYY-MM-DD, got {text!r}") from None
 
 
+# argparse type that turns a YYYY-MM-DD string into a date object
 def _date(text: str) -> date:
     return date.fromisoformat(_iso_date(text))
 
 
+# adds the --home option (where runs and the corpus live) to a subcommand
 def _home_arg(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--home",
@@ -40,6 +43,8 @@ def _home_arg(p: argparse.ArgumentParser) -> None:
     )
 
 
+# adds the options shared by `scan` and `run`: the data file, the model, the reference
+# and the release date
 def _request_args(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "data",
@@ -61,6 +66,7 @@ def _request_args(p: argparse.ArgumentParser) -> None:
     _home_arg(p)
 
 
+# builds the command parser with the scan, run, resume, report and corpus subcommands
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="dvx", description="Measure what a text dataset does to an LLM."
@@ -109,6 +115,7 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+# turns the parsed options into a RunRequest for `scan` and `run`
 def _request(args: argparse.Namespace, profile: str) -> RunRequest:
     get_suite(args.domain)  # fail on an unknown domain before any loading
     date_range = getattr(args, "date_range", None)
@@ -126,11 +133,14 @@ def _request(args: argparse.Namespace, profile: str) -> RunRequest:
     )
 
 
+# prints the run's summary and where its report file is, after a run finishes
 def _print_run(record: RunRecord, home: Path) -> None:
     print(render_summary(asdict(record)))
     print(f"Report: {(home / 'runs' / record.run_id / 'report.md').resolve()}")
 
 
+# `dvx report`: re-renders a finished run's report.md from its saved record.json, with
+# no model loading
 def _report(args: argparse.Namespace) -> None:
     run_dir = args.home / "runs" / args.run_id
     path = run_dir / "record.json"
@@ -142,11 +152,13 @@ def _report(args: argparse.Namespace) -> None:
     print(f"Report: {(run_dir / 'report.md').resolve()}")
 
 
+# the corpus list's last column: the main result (tuned vs control), or - when there is none
 def _headline(row: dict) -> str:
     impact = row["results"].get("impact")
     return fmt_delta(impact["delta_data_specific"]["target"]) if impact else "-"
 
 
+# `dvx corpus`: lists the finished runs, or writes the whole corpus out as JSONL
 def _corpus(args: argparse.Namespace) -> None:
     corpus_path = args.home / "corpus.jsonl"
     rows = read_corpus(corpus_path)
@@ -162,6 +174,7 @@ def _corpus(args: argparse.Namespace) -> None:
         )
 
 
+# sends the parsed command to the function that does it
 def _dispatch(args: argparse.Namespace) -> None:
     if args.command == "scan":
         _print_run(run_scan(_request(args, "quick")), args.home)
@@ -176,6 +189,8 @@ def _dispatch(args: argparse.Namespace) -> None:
         _corpus(args)
 
 
+# entry point of the dvx command: runs the command, and turns expected user errors into a
+# short message with exit code 2 (set DVX_DEBUG to see the full traceback instead)
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:

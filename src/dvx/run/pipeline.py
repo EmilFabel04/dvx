@@ -90,6 +90,8 @@ CalibrationFetcher = Callable[[date, int, Path], CalibrationSet]
 ControlLoader = Callable[[int, int], list[Example]]
 
 
+# everything the user asked for in one run: the data, the model, the domain, the profile
+# and the declared details; saved as request.json so a resumed run knows what was asked
 @dataclass(frozen=True)
 class RunRequest:
     data_path: Path
@@ -104,6 +106,7 @@ class RunRequest:
     home: Path
 
 
+# one run's working state, passed to every step; resume rebuilds it from request.json
 @dataclass
 class _Run:
     """One run's resolved inputs, plus the outputs of the steps it has passed."""
@@ -124,19 +127,24 @@ class _Run:
     outputs: dict[str, dict] = field(default_factory=dict)
     reference_revision: str | None = None  # resolved when the reference step runs
 
+    # the folder holding this run's request, step files, report and record
     @property
     def dir(self) -> Path:
         return self.req.home / "runs" / self.run_id
 
+    # the single training seed of this run's profile, used in the tuned/control step names
     @property
     def seed(self) -> int:
         return self.profile.seeds[0]
 
+    # runs one step through cached_step, so a resumed run reuses finished steps, and keeps
+    # its output in run.outputs for the later steps and the record
     def step(self, name: str, fn: Callable[[], dict]) -> dict:
         self.outputs[name] = cached_step(self.dir, name, fn)
         return self.outputs[name]
 
 
+# the full run (scan, then tuned and control fine-tunes); used by `dvx run`
 def start_run(
     req: RunRequest,
     *,
@@ -162,6 +170,7 @@ def start_run(
     )
 
 
+# the scan only, no training or evaluation; used by `dvx scan`
 def run_scan(
     req: RunRequest,
     *,
@@ -187,6 +196,8 @@ def run_scan(
     )
 
 
+# used by `dvx resume`: rebuilds the run from request.json, refuses if the suite version
+# or a profile override differs, then runs _execute so only unfinished steps are redone
 def resume_run(
     run_id: str,
     home: Path,
@@ -240,6 +251,8 @@ def resume_run(
     return _execute(run)
 
 
+# starts a fresh run for start_run and run_scan: loads the data, makes a new run id, saves
+# request.json, then hands over to _execute
 def _new_run(req: RunRequest, *, scan_only: bool, now: datetime | None, **resolve) -> RunRecord:
     examples = load_examples(req.data_path)  # first, so format errors fail before any loading
     now = now or datetime.now(UTC)
@@ -258,11 +271,14 @@ def _new_run(req: RunRequest, *, scan_only: bool, now: datetime | None, **resolv
     return _execute(run)
 
 
+# turns a saved engine commit into short text for the warning, adding (dirty) if it had edits
 def _describe(source: dict) -> str:
     commit = source.get("commit") or "unknown"
     return commit + (" (dirty)" if source.get("dirty") else "")
 
 
+# called on resume only: warns if dvx's code differs from when the run started, since
+# the cached steps came from the earlier code
 def _warn_if_engine_changed(run_id: str, started: dict) -> None:
     now = engine_source()
     if started != now:
@@ -273,6 +289,8 @@ def _warn_if_engine_changed(run_id: str, started: dict) -> None:
         )
 
 
+# builds the _Run for a new or resumed run: picks the profile, loads the benchmark items
+# and few-shot examples (shots stay empty for a scan) and picks the device
 def _prepare(
     req: RunRequest,
     run_id: str,
@@ -314,6 +332,8 @@ def _prepare(
     )
 
 
+# new runs only: fills in the model's default revision, reference and release date from
+# the registry, and makes the data path absolute so resume works from any folder
 def _resolve_request(req: RunRequest) -> RunRequest:
     """Fill model defaults from the registry and make the data path absolute, so a run
     can be resumed from any working directory."""
@@ -327,6 +347,8 @@ def _resolve_request(req: RunRequest) -> RunRequest:
     )
 
 
+# finds which revision of the reference model to load; used before the reference step and
+# when it loads the model
 def _reference_revision(req: RunRequest) -> str | None:
     """The reference's pinned revision: the target's if they are the same model, else the
     registry's; None if neither pins one (the reference step then records the commit)."""
@@ -337,6 +359,7 @@ def _reference_revision(req: RunRequest) -> str | None:
     return model_info(req.reference_id).revision
 
 
+# turns a RunRequest into plain JSON-friendly values for request.json
 def _request_to_json(req: RunRequest) -> dict:
     return {
         **asdict(req),
@@ -347,6 +370,7 @@ def _request_to_json(req: RunRequest) -> dict:
     }
 
 
+# the reverse of _request_to_json, used by resume to rebuild the request
 def _request_from_json(d: dict) -> RunRequest:
     return RunRequest(
         **{
@@ -361,6 +385,7 @@ def _request_from_json(d: dict) -> RunRequest:
     )
 
 
+# rebuilds the saved Profile from request.json on resume (lists back into tuples)
 def _profile_from_json(d: dict) -> Profile:
     train = d["train"]
     return Profile(
@@ -375,10 +400,13 @@ def _profile_from_json(d: dict) -> Profile:
     )
 
 
+# the declared date range as a list (or None), for request.json and the record
 def _date_range(req: RunRequest) -> list[str] | None:
     return list(req.declared_date_range) if req.declared_date_range else None
 
 
+# the heart of a run, shared by new and resumed runs: runs each step in order (dataset,
+# scan steps, then eval and fine-tunes unless scan-only or the baseline check fails) and finishes
 def _execute(run: _Run) -> RunRecord:
     ds = run.step("dataset", lambda: _dataset_step(run))
     if ds["fingerprint"] != run.fingerprint:
@@ -427,6 +455,8 @@ def _execute(run: _Run) -> RunRecord:
 # --- steps ----------------------------------------------------------------------------
 
 
+# loads a model for one step and always frees it afterwards, so only one model is in
+# memory at a time
 @contextmanager
 def _loaded(
     model_id: str, revision: str | None, device: str
@@ -439,6 +469,8 @@ def _loaded(
         release(model)
 
 
+# first step of every run: picks which examples to scan and which to train on, and saves
+# their line numbers and the dataset fingerprint
 def _dataset_step(run: _Run) -> dict:
     scan = sample_examples(run.examples, run.profile.measure_cap, SEED)
     train = sample_examples(scan, run.profile.train_cap, SEED)
@@ -450,18 +482,23 @@ def _dataset_step(run: _Run) -> dict:
     }
 
 
+# scan step: counts exact and near-duplicate examples in the whole dataset
 def _duplicates_step(run: _Run) -> dict:
     cfg = run.profile.scan
     stats = duplicate_stats(run.examples, cfg.minhash_threshold, cfg.shingle_words, cfg.num_perm)
     return asdict(stats)
 
 
+# scan step: checks the scanned examples for overlap with the benchmark items, so a gain
+# can't just come from test items sitting in the data
 def _contamination_step(run: _Run, scan: list[Example]) -> dict:
     """Checks the whole scan sample (up to measure_cap), which contains the train sample."""
     items = [item for b in run.suite.benchmarks for item in run.items[b.name]]
     return asdict(find_contamination(scan, items))
 
 
+# scan step: loads the model being measured and scores the scanned examples (loss and
+# min-k%), plus the calibration texts the exposure check compares against
 def _scan_target_step(run: _Run, scan: list[Example]) -> dict:
     cal, reason = _calibration_texts(run)
     seen, unseen = (cal.seen, cal.unseen) if cal else ([], [])
@@ -481,6 +518,7 @@ def _scan_target_step(run: _Run, scan: list[Example]) -> dict:
         }
 
 
+# describes the calibration texts (source, hash, date, counts) for the saved results
 def _calibration_set(cal: CalibrationSet | None) -> dict | None:
     """What the calibration texts were: their hash, fetch date and counts."""
     if cal is None:
@@ -494,6 +532,8 @@ def _calibration_set(cal: CalibrationSet | None) -> dict | None:
     }
 
 
+# scan step, skipped with no reference or under 2 examples: loads the reference model and scores the
+# same examples, plus deliberately mismatched pairs for the novelty check
 def _scan_reference_step(run: _Run, scan: list[Example]) -> dict:
     mismatched, true_index = mismatched_pairs(scan, run.profile.scan.mismatched_n, seed=SEED)
     ref_id, revision = run.req.reference_id, _reference_revision(run.req)
@@ -506,11 +546,14 @@ def _scan_reference_step(run: _Run, scan: list[Example]) -> dict:
         }
 
 
+# quick-run step: scores the untouched model on the benchmarks; the baseline for the deltas
 def _eval_base_step(run: _Run) -> dict:
     with _loaded(run.req.model_id, run.req.revision, run.device) as (model, tok):
         return _evaluate(run, model, tok)
 
 
+# quick-run step, run twice (on the user's data and the control set): fine-tunes a fresh
+# copy of the model with LoRA, then scores it on the benchmarks
 def _finetune_step(run: _Run, examples: list[Example]) -> dict:
     # A fresh target every time: peft wraps the model in place.
     with _loaded(run.req.model_id, run.req.revision, run.device) as (model, tok):
@@ -518,6 +561,8 @@ def _finetune_step(run: _Run, examples: list[Example]) -> dict:
         return {"train": asdict(stats), **_evaluate(run, tuned, tok)}
 
 
+# finds the exact Hub commit that was just loaded, so the record pins what was measured;
+# used by the target and reference scan steps
 def _loaded_commit(model_id: str, revision: str | None) -> str | None:
     """The commit a just-loaded Hub model came from: the HF cache snapshot folder of its
     config.json. None for a local folder or when the cache can't tell.
@@ -533,6 +578,8 @@ def _loaded_commit(model_id: str, revision: str | None) -> str | None:
     return match.group(1) if match else None
 
 
+# fetches the calibration texts for the exposure check, or says why there are none (no
+# release date, or the fetch failed); used by the target scan step
 def _calibration_texts(run: _Run) -> tuple[CalibrationSet | None, str | None]:
     """(texts, reason); the reason says why there are no calibration texts."""
     if run.req.unseen_after is None:
@@ -547,6 +594,8 @@ def _calibration_texts(run: _Run) -> tuple[CalibrationSet | None, str | None]:
     return cal, None
 
 
+# scores each example by its response loss; used by both scan model steps (target and
+# reference) and saved as plain numbers
 def _losses(run: _Run, model, tok, examples: list[Example]) -> list[float | None]:
     """Response losses; a non-finite one is stored as JSON null (classify excludes it)."""
     losses = response_losses(
@@ -559,6 +608,8 @@ def _losses(run: _Run, model, tok, examples: list[Example]) -> list[float | None
     return [v if np.isfinite(v) else None for v in losses]
 
 
+# min-k% score of each text (a sign the model has seen it); used by the target scan step
+# for the data and for both calibration sets
 def _min_k_scores(run: _Run, model, tok, texts: list[str]) -> list[float | None]:
     """Min-k% scores. A text too short to score (NaN) is stored as JSON null; numpy
     reads None back as NaN, which assess_exposure drops."""
@@ -570,6 +621,8 @@ def _min_k_scores(run: _Run, model, tok, texts: list[str]) -> list[float | None]
     return [None if np.isnan(s) else s for s in scores]
 
 
+# runs the multiple-choice benchmarks on a loaded model; used by the base eval step and
+# after each fine-tune
 def _evaluate(run: _Run, model, tok) -> dict:
     """Per benchmark: each item's predicted letter and correctness, and the number of
     left-truncated prompts."""
@@ -595,10 +648,13 @@ def _evaluate(run: _Run, model, tok) -> dict:
 # --- assembly -------------------------------------------------------------------------
 
 
+# drops the timing key from a step's output so it is not copied into the results
 def _public(out: dict) -> dict:
     return {k: v for k, v in out.items() if k != "_wall_seconds"}
 
 
+# returns why novelty can't be checked (no reference, or under 2 examples), or None if
+# the reference step can run
 def _reference_skip(req: RunRequest, scan: list[Example]) -> str | None:
     if req.reference_id is None:
         return NO_REFERENCE
@@ -607,6 +663,8 @@ def _reference_skip(req: RunRequest, scan: list[Example]) -> str | None:
     return None
 
 
+# compares target and reference losses to label each example known or new; runs in
+# _execute right after the reference step
 def _novelty(run: _Run, target: dict, ref: dict) -> NoveltyResult:
     cfg = run.profile.scan
     return classify(
@@ -621,6 +679,7 @@ def _novelty(run: _Run, target: dict, ref: dict) -> NoveltyResult:
     )
 
 
+# builds the novelty results shown in the report; also runs when novelty was skipped
 def _novelty_summary(run: _Run, novelty: NoveltyResult, scan: list[Example]) -> dict:
     """The novelty record: the result, the reference that produced it, example items."""
     ref = run.req.reference_id
@@ -631,6 +690,8 @@ def _novelty_summary(run: _Run, novelty: NoveltyResult, scan: list[Example]) -> 
     }
 
 
+# judges whether the model has seen text like this before, using the min-k scores from
+# the target step; runs in every run after the scan steps
 def _exposure(run: _Run, target: dict) -> dict:
     cal = target["calibration"]
     if cal["reason"]:
@@ -642,10 +703,13 @@ def _exposure(run: _Run, target: dict) -> dict:
     return {**asdict(result), "calibration_set": cal.get("set")}
 
 
+# turns saved correct/wrong lists into numpy arrays for the stats code
 def _arrays(correct: dict[str, list[bool]], names: list[str]) -> dict[str, np.ndarray]:
     return {n: np.asarray(correct[n], dtype=bool) for n in names}
 
 
+# checks the untouched model clears chance (by a margin) on the target benchmarks; a run that fails
+# stops here (stopped_baseline) rather than spend time training
 def _baseline(run: _Run, correct: dict[str, list[bool]]) -> BaselineCheck:
     names = [b.name for b in run.suite.by_group("target")]
     chance = {}
@@ -656,14 +720,18 @@ def _baseline(run: _Run, correct: dict[str, list[bool]]) -> BaselineCheck:
     return baseline_check(_arrays(correct, names), chance, run.profile.baseline_margin)
 
 
+# the final step of a full run: compares base, control and tuned accuracy with bootstrap
+# confidence intervals; the main number is tuned versus control
 def _impact(run: _Run, base: dict, tuned: dict, control: dict) -> dict:
     n_boot = run.profile.bootstrap_samples
     arms = {"base": base["correct"], "control": control["correct"], "tuned": tuned["correct"]}
     names = {g: [b.name for b in run.suite.by_group(g)] for g in GROUPS}
 
+    # picks one arm's correctness arrays for the benchmarks in one group
     def group(arm: str, g: Group) -> dict[str, np.ndarray]:
         return _arrays(arms[arm], names[g])
 
+    # paired difference in accuracy between two arms, for each group
     def delta(before: str, after: str) -> dict:
         return {
             g: asdict(paired_delta(group(before, g), group(after, g), n_boot, SEED)) for g in GROUPS
@@ -684,6 +752,8 @@ def _impact(run: _Run, base: dict, tuned: dict, control: dict) -> dict:
     }
 
 
+# records how the evals were scored (protocol, shots, truncation) for the record;
+# None for a scan, which never evaluates
 def _evaluation(run: _Run) -> dict | None:
     """How the eval steps scored: protocol, shot item IDs and truncation; None for a scan."""
     base = run.outputs.get("eval_base")
@@ -704,6 +774,7 @@ def _evaluation(run: _Run) -> dict | None:
     }
 
 
+# adds up the time per step and the training tokens and FLOPs, for the record
 def _compute(run: _Run) -> dict:
     trained = [out["train"] for out in run.outputs.values() if "train" in out]
     return {
@@ -715,6 +786,8 @@ def _compute(run: _Run) -> dict:
     }
 
 
+# last call of every run: builds the RunRecord, writes the report, adds it to the corpus
+# and saves record.json last, so a half-finished run is never counted as done
 def _finish(run: _Run, status: str, results: dict, ds: dict, target: dict) -> RunRecord:
     req = run.req
     record = RunRecord(
