@@ -10,6 +10,8 @@ from transformers import AutoModelForCausalLM, AutoTokenizer, PreTrainedModel
 from transformers.tokenization_utils_base import PreTrainedTokenizerBase
 
 
+# this is what dvx knows about the model, modelid, revision, family, params, reference,
+# unseen_after, pretrain_tokens
 @dataclass(frozen=True)
 class ModelInfo:
     model_id: str
@@ -21,6 +23,9 @@ class ModelInfo:
     pretrain_tokens: float | None
 
 
+# The Qwen3 family of models, which are pretrained and post-trained checkpoints. The base
+# checkpoints are registered, but the post-trained ones are not, because they score answer style
+# rather than content, which breaks the novelty comparison and letter scoring.
 def _qwen3_base(size: str, revision: str, params_b: float, reference: str | None) -> ModelInfo:
     """A Qwen3 pretrained (Base) checkpoint. Post-trained Qwen3 checkpoints are not
     registered: they score answer style rather than content, which breaks the novelty
@@ -47,12 +52,15 @@ REGISTRY: dict[str, ModelInfo] = {
 }
 
 
+# looks up a model in the registry and returns its ModelInfo; if not found, returns a ModelInfo with
+# unknown family and None for other fields
 def model_info(model_id: str) -> ModelInfo:
     if model_id in REGISTRY:
         return REGISTRY[model_id]
     return ModelInfo(model_id, None, "unknown", None, None, None, None)
 
 
+# picks where to run in this order: CUDA(GPU), MPS(Apple Silicon GPU), CPU
 def pick_device() -> str:
     if torch.cuda.is_available():
         return "cuda"
@@ -61,6 +69,9 @@ def pick_device() -> str:
     return "cpu"
 
 
+# downloads the model and tokenizer from the Hugging Face hub, sets the pad token if missing, moves
+# the model to the specified device, and returns both the model and tokenizer. The dtype is set to
+# float32 for CPU and bfloat16 for GPU unless specified otherwise.
 def load_model(
     model_id: str, revision: str | None, device: str, dtype: torch.dtype | None = None
 ) -> tuple[PreTrainedModel, PreTrainedTokenizerBase]:
@@ -80,6 +91,8 @@ def load_model(
 SPLIT_HEAD_MODEL_TYPES = frozenset({"llama", "mistral", "qwen2", "qwen3"})
 
 
+# Splits a model into its decoder and output embedding head if possible. Returns None if the model
+# type is not in SPLIT_HEAD_MODEL_TYPES or if the model cannot be split that way.
 def split_decoder_head(model: PreTrainedModel) -> tuple[nn.Module, nn.Module] | None:
     """The model's decoder and output embedding, if its logits are the head applied to
     the decoder's final hidden states; None if the model can't be split that way or its
@@ -95,10 +108,15 @@ def split_decoder_head(model: PreTrainedModel) -> tuple[nn.Module, nn.Module] | 
     return decoder, head
 
 
+# counts the total number of parameters in a model by summing the number of elements in each
+# parameter tensor.
 def count_params(model: PreTrainedModel) -> int:
     return sum(p.numel() for p in model.parameters())
 
 
+# dvx loads models into memory and can release them when done. This function releases the memory
+# held by PyTorch's caching allocator for the specified device (MPS or CUDA). It does not affect
+# live tensors and is a no-op on CPU.
 def release_cached_memory(device: torch.device | str) -> None:
     """Return the memory PyTorch's caching allocator holds unused on `device` (MPS or
     CUDA) to the system. Live tensors are untouched; a no-op on CPU."""
@@ -109,6 +127,9 @@ def release_cached_memory(device: torch.device | str) -> None:
         torch.cuda.empty_cache()
 
 
+# release the model's parameter memory by moving it to the "meta" device, which frees the actual
+# memory used by the model's parameters. After calling this function, the model is unusable. It also
+# calls garbage collection and releases any cached memory for the device the model was on.
 def release(model: PreTrainedModel) -> None:
     """Free the model's parameter memory. The model is unusable afterwards."""
     first = next(model.parameters(), None)

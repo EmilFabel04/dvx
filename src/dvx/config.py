@@ -3,6 +3,8 @@
 from dataclasses import dataclass, field
 
 
+# the LoRA fine-tuning settings: learning rate, epochs, batch sizes, sequence length, and which
+# layers get adapters
 @dataclass(frozen=True)
 class TrainConfig:
     lr: float = 2e-4
@@ -27,6 +29,8 @@ class TrainConfig:
     gradient_checkpointing: bool = True
 
 
+# settings for the scan: thresholds, duplicate-detection and scoring sizes, and the length limit for
+# benchmark prompts
 @dataclass(frozen=True)
 class ScanConfig:
     known_margin: float = 0.1
@@ -48,6 +52,8 @@ class ScanConfig:
     eval_max_len: int = 3072
 
 
+# a named bundle of run settings (sample caps, seeds, bootstrap count) plus its train and scan
+# configs; see PROFILES
 @dataclass(frozen=True)
 class Profile:
     name: str

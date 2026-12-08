@@ -16,6 +16,7 @@ _MISSING = "missing 'prompt'/'response' or 'messages'"
 _MULTI_TURN = "multi-turn conversations are not supported in v1"
 
 
+# one row of the dataset: the prompt, the response, optional system text, and its line number
 @dataclass(frozen=True)
 class Example:
     prompt: str
@@ -24,10 +25,13 @@ class Example:
     line: int
 
 
+# raised when a line of the user's dataset is malformed; the user can fix it
 class DatasetFormatError(DvxUserError):
     pass
 
 
+# turns one chat-format line (`messages`) into the system text, prompt and response, and rejects any
+# other shape
 def _parse_messages(messages: object, n: int) -> tuple[str | None, object, object]:
     if not isinstance(messages, list) or not all(
         isinstance(m, dict) and "role" in m and "content" in m for m in messages
@@ -47,6 +51,7 @@ def _parse_messages(messages: object, n: int) -> tuple[str | None, object, objec
     raise DatasetFormatError(f"line {n}: {_MISSING}")
 
 
+# catches specific kind of broken text that can't be converted back to UTF-8 bytes
 def _is_valid_unicode(text: str) -> bool:
     """False if json.loads left a lone surrogate (an unpaired \\ud800-\\udfff escape)."""
     try:
@@ -56,6 +61,7 @@ def _is_valid_unicode(text: str) -> bool:
     return True
 
 
+# turns one line of JSONL into an Example object, validating the fields and types
 def _parse_line(text: str, n: int) -> Example:
     try:
         obj = json.loads(text)
@@ -84,6 +90,8 @@ def _parse_line(text: str, n: int) -> Example:
     return Example(prompt=prompt, response=response, system=system, line=n)
 
 
+# reads a JSONL file line by line, decodes it, and parses each line into an Example object,
+# collecting them into a list. It raises errors for invalid formats or empty datasets.
 def load_examples(path: Path) -> list[Example]:
     examples = []
     with open(path, "rb") as f:
@@ -99,6 +107,8 @@ def load_examples(path: Path) -> list[Example]:
     return examples
 
 
+# computes a SHA-256 hash of the examples, which can be used to verify the integrity of the dataset
+# or to check if two datasets are identical.
 def fingerprint(examples: list[Example]) -> str:
     h = hashlib.sha256()
     for e in examples:
@@ -111,6 +121,9 @@ def fingerprint(examples: list[Example]) -> str:
     return h.hexdigest()
 
 
+# samples a specified number of examples from a list, using a random seed for reproducibility. If
+# the number of examples is less than or equal to the cap, it returns the original list; otherwise,
+# it randomly selects the specified number of examples and returns them sorted by their line number.
 def sample_examples(examples: list[Example], cap: int, seed: int) -> list[Example]:
     if len(examples) <= cap:
         return examples
@@ -118,6 +131,9 @@ def sample_examples(examples: list[Example], cap: int, seed: int) -> list[Exampl
     return sorted(picked, key=lambda e: e.line)
 
 
+# loads a specified number of control examples from the Dolly dataset, optionally using a provided
+# list of rows. It raises an error if the requested number of examples exceeds the available
+# examples. It returns Example objects, sampled or the full set.
 def load_control_examples(n: int, seed: int, rows: Iterable[dict] | None = None) -> list[Example]:
     if rows is None:
         from datasets import load_dataset
