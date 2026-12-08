@@ -14,7 +14,9 @@ def medmcqa_row_to_example(row: dict) -> dict:
     options = [row["opa"], row["opb"], row["opc"], row["opd"]]
     lines = [f"{letter}. {opt}" for letter, opt in zip(_LETTERS, options)]
     prompt = (
-        f"{row['question']}\n\n" + "\n".join(lines) + "\n\nAnswer with the letter of the correct option."
+        f"{row['question']}\n\n"
+        + "\n".join(lines)
+        + "\n\nAnswer with the letter of the correct option."
     )
     cop = int(row["cop"])
     response = f"{_LETTERS[cop]}. {options[cop]}"

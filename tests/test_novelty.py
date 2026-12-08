@@ -71,8 +71,7 @@ def test_inconclusive_when_reference_is_not_below_target():
     r = _classify(target=[0.5, 2.0, 3.0, 1.0], reference=[0.6, 2.5, 3.5, 0.9])
     assert r.status == "inconclusive"
     assert r.reason == (
-        "the reference loss is below the target loss on only 25.0% of examples "
-        "(gate: at least 50%)"
+        "the reference loss is below the target loss on only 25.0% of examples (gate: at least 50%)"
     )
     assert r.reliability["reference_below_target"] == 0.25
     assert sum(r.counts.values()) == 4  # the buckets are still recorded

@@ -75,9 +75,11 @@ def score_mcq(
         mask = torch.tensor(
             [[0] * (width - len(seqs[i])) + [1] * len(seqs[i]) for i in idx], device=device
         )
-        last = model(
-            input_ids=ids, attention_mask=mask, logits_to_keep=1, use_cache=False
-        ).logits[:, -1].float()
+        last = (
+            model(input_ids=ids, attention_mask=mask, logits_to_keep=1, use_cache=False)
+            .logits[:, -1]
+            .float()
+        )
         for row, i in enumerate(idx):
             option_ids = torch.tensor(letters[len(items[i].options)], device=device)
             predicted[i] = int(torch.argmax(last[row, option_ids]).item())

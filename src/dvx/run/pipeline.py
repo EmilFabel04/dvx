@@ -391,9 +391,7 @@ def _execute(run: _Run) -> RunRecord:
     train = [by_line[n] for n in ds["train_lines"]]
     results = {
         "duplicates": _public(run.step("duplicates", lambda: _duplicates_step(run))),
-        "contamination": _public(
-            run.step("contamination", lambda: _contamination_step(run, scan))
-        ),
+        "contamination": _public(run.step("contamination", lambda: _contamination_step(run, scan))),
     }
     target = run.step("scan_target", lambda: _scan_target_step(run, scan))
     if run.req.revision is None:  # pin later loads and the record to the commit just loaded

@@ -52,7 +52,9 @@ def _finite(values) -> np.ndarray:
     return arr[~np.isnan(arr)]
 
 
-def assess_exposure(dataset_scores, seen_scores, unseen_scores, min_auc: float = 0.6) -> ExposureResult:
+def assess_exposure(
+    dataset_scores, seen_scores, unseen_scores, min_auc: float = 0.6
+) -> ExposureResult:
     seen = _finite(seen_scores)
     unseen = _finite(unseen_scores)
     data = _finite(dataset_scores)
@@ -62,8 +64,12 @@ def assess_exposure(dataset_scores, seen_scores, unseen_scores, min_auc: float =
     cal_auc = auc(seen, unseen)
     if cal_auc < min_auc:
         return ExposureResult(
-            "inconclusive", f"calibration AUC {cal_auc:.2f} below {min_auc}",
-            cal_auc, None, None, n_cal,
+            "inconclusive",
+            f"calibration AUC {cal_auc:.2f} below {min_auc}",
+            cal_auc,
+            None,
+            None,
+            n_cal,
         )
     candidates = np.unique(np.concatenate([seen, unseen]))
     youden = [(seen >= t).mean() - (unseen >= t).mean() for t in candidates]
@@ -72,6 +78,4 @@ def assess_exposure(dataset_scores, seen_scores, unseen_scores, min_auc: float =
         return ExposureResult(
             "inconclusive", "no finite dataset scores", cal_auc, threshold, None, n_cal
         )
-    return ExposureResult(
-        "ok", None, cal_auc, threshold, float((data >= threshold).mean()), n_cal
-    )
+    return ExposureResult("ok", None, cal_auc, threshold, float((data >= threshold).mean()), n_cal)

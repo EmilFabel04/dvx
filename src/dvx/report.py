@@ -114,9 +114,7 @@ def _truncation_line(record: dict) -> str | None:
     if tuned <= 0 and control <= 0:
         return None
     max_len = record["config"]["train"]["max_seq_len"]
-    return (
-        f"Training examples truncated to {max_len} tokens: tuned {tuned:,}, control {control:,}."
-    )
+    return f"Training examples truncated to {max_len} tokens: tuned {tuned:,}, control {control:,}."
 
 
 def _eval_truncation_line(record: dict) -> str | None:
@@ -227,8 +225,9 @@ def _novelty_lines(novelty: dict) -> list[str]:
             "Example items:" if ok else "Example items, as the unreliable rule buckets them:"
         )
         out.append(
-            "\n".join(f'- {b}, line {e["line"]}: "{e["prompt"]}" → "{e["response"]}"'
-                      for b, e in shown)
+            "\n".join(
+                f'- {b}, line {e["line"]}: "{e["prompt"]}" → "{e["response"]}"' for b, e in shown
+            )
         )
     return out
 

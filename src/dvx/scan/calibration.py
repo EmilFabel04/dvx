@@ -18,8 +18,14 @@ CALIBRATION_SOURCE = "English Wikipedia article intros"
 USER_AGENT = "dvx/0.1 (https://github.com/EmilFabel04/dvx)"
 # The enwiki letype=create log begins on 2018-06-27, so earlier starts collapse onto it.
 SEEN_STARTS = [
-    date(2018, 7, 15), date(2018, 10, 1), date(2019, 1, 1), date(2019, 4, 1),
-    date(2019, 7, 1), date(2019, 10, 1), date(2020, 1, 1), date(2020, 4, 1),
+    date(2018, 7, 15),
+    date(2018, 10, 1),
+    date(2019, 1, 1),
+    date(2019, 4, 1),
+    date(2019, 7, 1),
+    date(2019, 10, 1),
+    date(2020, 1, 1),
+    date(2020, 4, 1),
 ]
 UNSEEN_OFFSETS_DAYS = (30, 60, 90, 120, 180, 240, 300, 360)
 MAX_EVENT_LAG = timedelta(days=30)
@@ -61,10 +67,16 @@ def wikipedia_get(params: dict) -> dict:
 
 
 def _intros(titles: list[str], fetch_json: Callable[[dict], dict]) -> list[str]:
-    data = fetch_json({
-        "action": "query", "format": "json", "prop": "extracts", "exintro": 1,
-        "explaintext": 1, "titles": "|".join(titles),
-    })
+    data = fetch_json(
+        {
+            "action": "query",
+            "format": "json",
+            "prop": "extracts",
+            "exintro": 1,
+            "explaintext": 1,
+            "titles": "|".join(titles),
+        }
+    )
     pages = (data.get("query") or {}).get("pages") or {}
     by_title = {p.get("title"): p.get("extract") or "" for p in pages.values()}
     out = []
@@ -91,8 +103,13 @@ def _texts_from(start: date, quota: int, fetch_json, used: set[str]) -> list[str
     cont: str | None = None
     for _ in range(MAX_PAGES_PER_START):
         params = {
-            "action": "query", "format": "json", "list": "logevents", "letype": "create",
-            "lenamespace": 0, "ledir": "newer", "lelimit": 500,
+            "action": "query",
+            "format": "json",
+            "list": "logevents",
+            "letype": "create",
+            "lenamespace": 0,
+            "ledir": "newer",
+            "lelimit": 500,
             "lestart": f"{start.isoformat()}T00:00:00Z",
         }
         if cont is not None:
@@ -102,7 +119,7 @@ def _texts_from(start: date, quota: int, fetch_json, used: set[str]) -> list[str
         titles = [e["title"] for e in events if "title" in e and _near(e.get("timestamp"), start)]
         titles = [t for t in dict.fromkeys(titles) if t not in used]
         for i in range(0, len(titles), TITLES_PER_CALL):
-            batch = titles[i:i + TITLES_PER_CALL]
+            batch = titles[i : i + TITLES_PER_CALL]
             used.update(batch)
             texts.extend(_intros(batch, fetch_json))
             if len(texts) >= quota:

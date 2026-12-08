@@ -24,7 +24,14 @@ def test_train_defaults():
     assert (t.max_seq_len, t.warmup_ratio, t.weight_decay) == (512, 0.03, 0.0)
     assert (t.lora_r, t.lora_alpha, t.lora_dropout) == (16, 32, 0.05)
     assert t.lora_target_modules == (
-        "q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj")
+        "q_proj",
+        "k_proj",
+        "v_proj",
+        "o_proj",
+        "gate_proj",
+        "up_proj",
+        "down_proj",
+    )
 
 
 def test_scan_defaults():
