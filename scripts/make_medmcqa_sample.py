@@ -10,6 +10,8 @@ from dvx.evals.registry import get_suite
 _LETTERS = "ABCD"
 
 
+# turns one MedMCQA question row into a prompt (question and lettered options) and a
+# response (the correct letter and option, plus the explanation if there is one)
 def medmcqa_row_to_example(row: dict) -> dict:
     options = [row["opa"], row["opb"], row["opc"], row["opd"]]
     lines = [f"{letter}. {opt}" for letter, opt in zip(_LETTERS, options)]
@@ -26,6 +28,7 @@ def medmcqa_row_to_example(row: dict) -> dict:
     return {"prompt": prompt, "response": response}
 
 
+# picks a seeded random sample of MedMCQA train questions and writes them as dvx JSONL
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--n", type=int, required=True)

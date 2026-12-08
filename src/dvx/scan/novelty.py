@@ -14,6 +14,9 @@ NO_LOSSES = "no finite losses to compare"
 EXAMPLE_CHARS = 80
 
 
+# everything the novelty step produces: a bucket per example, the counts and fractions, and
+# reliability checks. An "inconclusive" result still carries its bucket counts and fractions,
+# so anything reading them must check `status` first
 @dataclass(frozen=True)
 class NoveltyResult:
     """Bucket labels per scanned example, plus how far the reference model can be trusted.
@@ -38,12 +41,15 @@ class NoveltyResult:
     reliability: dict[str, float] | None
     loss_quartiles: dict[str, list[float]] | None
 
+    # the result as a plain dict for the saved results, without the long per-example labels list
     def summary(self) -> dict:
         out = asdict(self)
         del out["labels"]
         return out
 
 
+# builds test pairs where an example's prompt gets another example's response; the
+# reference model should find these worse, which tells us whether it can be trusted
 def mismatched_pairs(examples: list[Example], n: int, seed: int) -> tuple[list[Example], list[int]]:
     """Up to n examples, each with another sampled example's response.
 
@@ -62,15 +68,20 @@ def mismatched_pairs(examples: list[Example], n: int, seed: int) -> tuple[list[E
     return pairs, true_index
 
 
+# turns a list of losses into a float array, reading a missing value (None) as NaN
 def _losses(values) -> np.ndarray:
     """Float array; None (a non-finite loss stored as JSON null) becomes NaN."""
     return np.array([np.nan if v is None else v for v in values], dtype=float)
 
 
+# the 25th, 50th and 75th percentile of the losses, for the report
 def _quartiles(values: np.ndarray) -> list[float]:
     return [float(q) for q in np.percentile(values, [25, 50, 75])]
 
 
+# labels each example noise, known or learnable from its target and reference losses, then
+# checks the reference model is reliable enough. An "inconclusive" result still carries its
+# bucket counts and fractions, so check `status` before reading them; called by the pipeline
 def classify(
     target: list[float],
     reference: list[float],
@@ -161,12 +172,14 @@ def classify(
     )
 
 
+# squashes text onto one line and shortens it to `width` characters, ending in ... if cut
 def _clip(text: str, width: int) -> str:
     """One line, at most `width` characters (an ellipsis marks a cut)."""
     text = " ".join(text.split())
     return text if len(text) <= width else text[: width - 1] + "…"
 
 
+# picks the first few examples from each bucket to show in the report, in scan order
 def bucket_examples(
     labels: list[str], examples: list[Example], per_bucket: int = 2, width: int = EXAMPLE_CHARS
 ) -> dict[str, list[dict]]:
@@ -179,6 +192,8 @@ def bucket_examples(
     return out
 
 
+# the result used when novelty was skipped (no reference model, or too few examples);
+# every example is labelled unknown
 def novelty_unavailable(reason: str, n: int) -> NoveltyResult:
     return NoveltyResult(
         "unavailable", reason, ["unknown"] * n, {}, {}, None, None, None, 0, 0, None, None

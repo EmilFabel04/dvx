@@ -13,6 +13,8 @@ from typing import Literal
 import numpy as np
 
 
+# the outcome of the exposure estimate: ok or inconclusive (with a reason), how well the
+# calibration separated seen from unseen (auc), the cutoff, and the fraction judged seen
 @dataclass(frozen=True)
 class ExposureResult:
     status: Literal["ok", "inconclusive"]
@@ -23,6 +25,8 @@ class ExposureResult:
     n_calibration: int
 
 
+# scores one text by averaging its k% least likely tokens (min-k%); a text the model has
+# seen tends to have fewer very unlikely tokens, so a higher score hints at exposure
 def min_k_score(logprobs: np.ndarray, k: float = 0.2) -> float:
     """Mean of the lowest ceil(k * n) token log-probabilities; nan when empty."""
     arr = np.asarray(logprobs, dtype=float)
@@ -33,6 +37,8 @@ def min_k_score(logprobs: np.ndarray, k: float = 0.2) -> float:
     return float(np.sort(arr)[:m].mean())
 
 
+# how often a seen score beats an unseen score (0.5 = no better than a coin flip, 1 = always);
+# used to check the calibration texts can be told apart at all
 def auc(pos, neg) -> float:
     """Mann-Whitney AUC: P(pos > neg) with ties counted as 0.5; nan if either is empty."""
     p = np.asarray(pos, dtype=float)
@@ -43,15 +49,19 @@ def auc(pos, neg) -> float:
     return float(((diff > 0).sum() + 0.5 * (diff == 0).sum()) / diff.size)
 
 
+# builds the 'could not tell' result with a reason, used when no calibration texts exist
 def exposure_inconclusive(reason: str) -> ExposureResult:
     return ExposureResult("inconclusive", reason, None, None, None, 0)
 
 
+# drops the NaN scores (texts that had no scoreable tokens) and returns the rest
 def _finite(values) -> np.ndarray:
     arr = np.asarray(values, dtype=float)
     return arr[~np.isnan(arr)]
 
 
+# picks the score cutoff that best splits the seen from the unseen calibration texts, then
+# reports what fraction of the dataset scores at or above it; inconclusive if the split is weak
 def assess_exposure(
     dataset_scores, seen_scores, unseen_scores, min_auc: float = 0.6
 ) -> ExposureResult:

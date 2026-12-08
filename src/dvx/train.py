@@ -22,6 +22,8 @@ from dvx.prompting import IGNORE, EncodedExample, encode_sft, padded_width
 _LOSS_CHUNK = 32  # sequence positions per vocabulary projection in the training loss
 
 
+# what one fine-tune did: examples and tokens used, steps, time, estimated FLOPs and final
+# loss; saved with the run's results
 @dataclass(frozen=True)
 class TrainStats:
     """Plain-Python training record, safe to serialize as JSON."""
@@ -36,6 +38,8 @@ class TrainStats:
     seed: int
 
 
+# pads one micro-batch to the same length and returns ids, labels and an attention mask;
+# padded label slots are IGNORE so they don't count in the loss
 def _collate(
     batch: list[EncodedExample], pad_id: int, device: torch.device, max_len: int
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -53,6 +57,7 @@ def _collate(
     )
 
 
+# total loss over one chunk of positions, skipping IGNORE labels; the sum is divided later
 def _chunk_nll_sum(head: nn.Module, hidden: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
     logits = head(hidden).float()
     return F.cross_entropy(
@@ -60,6 +65,8 @@ def _chunk_nll_sum(head: nn.Module, hidden: torch.Tensor, targets: torch.Tensor)
     )
 
 
+# the loss for one micro-batch: mean next-token loss over the response tokens only; most models
+# go in chunks so the full vocabulary scores never sit in memory at once
 def _sft_loss(
     model: PreTrainedModel,
     input_ids: torch.Tensor,
@@ -93,6 +100,8 @@ def _sft_loss(
     return total / (targets != IGNORE).sum()
 
 
+# the training loop: one optimizer step per group of micro-batches, with the learning rate
+# warming up then falling to zero; returns the tokens trained on and the last step's loss
 def _optimize(
     peft_model: PeftModel,
     groups: list[list[list[EncodedExample]]],
@@ -108,6 +117,7 @@ def _optimize(
     """
     warmup = math.ceil(cfg.warmup_ratio * steps)
 
+    # learning-rate multiplier for a step: ramps up during warmup, then falls linearly to 0
     def lr_scale(step: int) -> float:
         if step < warmup:
             return (step + 1) / warmup
@@ -134,6 +144,8 @@ def _optimize(
     return tokens_trained, final_loss
 
 
+# runs one LoRA fine-tune of the model on the examples; the pipeline calls it twice,
+# once on the user's data and once on the Dolly control set
 def finetune_lora(
     model: PreTrainedModel,
     tokenizer: PreTrainedTokenizerBase,
