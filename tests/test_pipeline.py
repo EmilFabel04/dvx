@@ -8,7 +8,7 @@ import pytest
 from conftest import TINY, TINY_REV
 
 from dvx.config import PROFILES
-from dvx.data import DatasetFormatError, Example
+from dvx.data import DatasetFormatError, Example, fingerprint
 from dvx.errors import DvxUserError
 from dvx.evals.registry import MCQItem, get_suite
 from dvx.record import read_corpus
@@ -537,3 +537,13 @@ def test_saved_profile_without_gradient_checkpointing_loads_with_default():
     del saved["train"]["gradient_checkpointing"]  # request.json written before the field
     profile = pipeline._profile_from_json(json.loads(json.dumps(saved)))
     assert profile == PROFILES["quick"] and profile.train.gradient_checkpointing is True
+
+
+def test_control_step_saves_the_rows_it_trained_on(tmp_path, monkeypatch):
+    finetunes = spy(monkeypatch, "finetune_lora")
+    req = make_request(tmp_path)
+    rec = start_run(req, **overrides())
+    step = json.loads((run_dir(req, rec) / "steps" / "control_s0.json").read_text())
+    trained = finetunes[1][2]  # finetune_lora's examples; tuned runs first, then control
+    assert step["control_lines"] == [e.line for e in trained] == list(range(1, 9))
+    assert step["control_fingerprint"] == fingerprint(trained)
