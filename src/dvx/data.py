@@ -27,7 +27,8 @@ class Example:
     line: int
 
 
-# raised when a line of the user's dataset is malformed; the user can fix it
+# raised when a line of the user's dataset is malformed; the user can fix it. Also raised for a
+# malformed control row (Dolly), which on the pinned revision means a damaged download
 class DatasetFormatError(DvxUserError):
     pass
 
@@ -37,8 +38,9 @@ def _roles(roles: list) -> str:
     return "[" + ", ".join(str(r) for r in roles) + "]"
 
 
-# turns one chat-format line (`messages`) into the system text, prompt and response; any other
-# shape is rejected with an error that names the roles it found
+# turns one chat-format line (`messages`) into the system text, prompt and response. A value that
+# isn't a list of {role, content} gets the "missing" error; any other shape gets an error that
+# names the roles it found
 def _parse_messages(messages: object, n: int) -> tuple[str | None, object, object]:
     if not isinstance(messages, list) or not all(
         isinstance(m, dict) and "role" in m and "content" in m for m in messages
@@ -72,7 +74,8 @@ def _is_valid_unicode(text: str) -> bool:
     return True
 
 
-# checks the three text fields of one row; "where" names the row in any error message
+# checks one row's system, prompt and response (strings, valid Unicode, a non-empty response), for
+# user lines and Dolly rows alike; "where" names the row in any error message
 def _check_fields(system: object, prompt: object, response: object, where: str) -> None:
     if not isinstance(prompt, str) or not isinstance(response, str):
         raise DatasetFormatError(f"{where}: prompt and response must be strings")
@@ -148,8 +151,8 @@ def sample_examples(examples: list[Example], cap: int, seed: int) -> list[Exampl
 
 
 # loads a specified number of control examples from the Dolly dataset, optionally using a provided
-# list of rows. Each row gets the same field checks as user data. It raises an error if the
-# requested number of examples exceeds the available examples. It returns the sampled examples.
+# list of rows, checking each like user data. It raises an error if the requested number of
+# examples exceeds the available examples. It returns Example objects, sampled or the full set.
 def load_control_examples(n: int, seed: int, rows: Iterable[dict] | None = None) -> list[Example]:
     if rows is None:
         from datasets import load_dataset

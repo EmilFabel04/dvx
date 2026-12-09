@@ -539,10 +539,11 @@ def test_saved_profile_without_gradient_checkpointing_loads_with_default():
     assert profile == PROFILES["quick"] and profile.train.gradient_checkpointing is True
 
 
-def test_control_step_saves_the_rows_it_trained_on(tmp_path):
+def test_control_step_saves_the_rows_it_trained_on(tmp_path, monkeypatch):
+    finetunes = spy(monkeypatch, "finetune_lora")
     req = make_request(tmp_path)
     rec = start_run(req, **overrides())
     step = json.loads((run_dir(req, rec) / "steps" / "control_s0.json").read_text())
-    expected = fake_control(8, 0)
-    assert step["control_lines"] == [e.line for e in expected] == list(range(1, 9))
-    assert step["control_fingerprint"] == fingerprint(expected)
+    trained = finetunes[1][2]  # finetune_lora's examples; tuned runs first, then control
+    assert step["control_lines"] == [e.line for e in trained] == list(range(1, 9))
+    assert step["control_fingerprint"] == fingerprint(trained)

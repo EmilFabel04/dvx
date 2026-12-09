@@ -209,6 +209,7 @@ def test_chat_lines_are_accepted_and_rejected_exactly_as_before(tmp_path):
         ({"instruction": "i", "context": "", "response": "  "}, "empty response"),
         ({"instruction": "i", "context": "", "response": None}, "must be strings"),
         ({"instruction": "i\ud800", "context": "", "response": "r"}, "lone surrogate"),
+        ({"instruction": "i", "context": "c\ud800", "response": "r"}, "lone surrogate"),
     ],
 )
 def test_control_rows_are_checked_like_user_rows(row, msg):
@@ -234,8 +235,8 @@ def _lines_sha256(examples):
 def test_seed_0_control_pick_is_pinned():
     # random.sample's choice depends only on the population size and the seed, so this
     # is the same pick as on the real Dolly (15,011 rows), with no download.
-    rows = [Example(f"p{i}", f"r{i}", None, i) for i in range(1, 15_012)]
-    assert _lines_sha256(sample_examples(rows, 2000, 0)) == SEED0_LINES_SHA256
+    rows = [{"instruction": f"i{i}", "context": "", "response": f"r{i}"} for i in range(15_011)]
+    assert _lines_sha256(load_control_examples(2000, 0, rows)) == SEED0_LINES_SHA256
 
 
 @pytest.mark.slow
