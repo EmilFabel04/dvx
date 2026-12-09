@@ -1,3 +1,4 @@
+import hashlib
 import itertools
 import json
 
@@ -220,3 +221,25 @@ def test_control_rows_are_checked_like_user_rows(row, msg):
 @pytest.mark.slow
 def test_every_pinned_dolly_row_passes_the_checks():
     assert len(load_control_examples(15_011, 0)) == 15_011
+
+
+SEED0_LINES_SHA256 = "e227fa2db37ba81d6794b0b23899901f553f9d29aa37ee99d5ff0b38a1e59115"
+SEED0_FINGERPRINT = "a9c1a54bb93ed20ca23ba3b369e5bb98683942bf06def1c783b8be1ec1ae9ac1"
+
+
+def _lines_sha256(examples):
+    return hashlib.sha256(",".join(str(e.line) for e in examples).encode()).hexdigest()
+
+
+def test_seed_0_control_pick_is_pinned():
+    # random.sample's choice depends only on the population size and the seed, so this
+    # is the same pick as on the real Dolly (15,011 rows), with no download.
+    rows = [Example(f"p{i}", f"r{i}", None, i) for i in range(1, 15_012)]
+    assert _lines_sha256(sample_examples(rows, 2000, 0)) == SEED0_LINES_SHA256
+
+
+@pytest.mark.slow
+def test_pinned_dolly_control_sample():
+    control = load_control_examples(2000, 0)
+    assert _lines_sha256(control) == SEED0_LINES_SHA256
+    assert fingerprint(control) == SEED0_FINGERPRINT

@@ -445,10 +445,7 @@ def _execute(run: _Run) -> RunRecord:
         return _finish(run, "stopped_baseline", results, ds, target)
 
     tuned = run.step(f"tuned_s{run.seed}", lambda: _finetune_step(run, train))
-    control = run.step(
-        f"control_s{run.seed}",
-        lambda: _finetune_step(run, run.control_loader(len(train), SEED)),
-    )
+    control = run.step(f"control_s{run.seed}", lambda: _control_step(run, len(train)))
     results["impact"] = _impact(run, base, tuned, control)
     return _finish(run, "complete", results, ds, target)
 
@@ -561,6 +558,17 @@ def _finetune_step(run: _Run, examples: list[Example]) -> dict:
     with _loaded(run.req.model_id, run.req.revision, run.device) as (model, tok):
         tuned, stats = finetune_lora(model, tok, examples, run.profile.train, seed=run.seed)
         return {"train": asdict(stats), **_evaluate(run, tuned, tok)}
+
+
+# run step (not in a scan): loads n Dolly rows, fine-tunes on them like _finetune_step, and also
+# saves their line numbers and fingerprint so the control's data can be checked later
+def _control_step(run: _Run, n: int) -> dict:
+    control = run.control_loader(n, SEED)
+    return {
+        **_finetune_step(run, control),
+        "control_lines": [e.line for e in control],
+        "control_fingerprint": fingerprint(control),
+    }
 
 
 # finds the exact Hub commit that was just loaded, so the record pins what was measured;
