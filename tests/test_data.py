@@ -200,3 +200,23 @@ def test_chat_lines_are_accepted_and_rejected_exactly_as_before(tmp_path):
             else:
                 with pytest.raises(DatasetFormatError):
                     load_examples(p)
+
+
+@pytest.mark.parametrize(
+    "row, msg",
+    [
+        ({"instruction": "i", "context": "", "response": "  "}, "empty response"),
+        ({"instruction": "i", "context": "", "response": None}, "must be strings"),
+        ({"instruction": "i\ud800", "context": "", "response": "r"}, "lone surrogate"),
+    ],
+)
+def test_control_rows_are_checked_like_user_rows(row, msg):
+    with pytest.raises(DatasetFormatError) as e:
+        load_control_examples(1, 0, [row])
+    assert str(e.value).startswith("databricks/databricks-dolly-15k row 1: ")
+    assert msg in str(e.value)
+
+
+@pytest.mark.slow
+def test_every_pinned_dolly_row_passes_the_checks():
+    assert len(load_control_examples(15_011, 0)) == 15_011

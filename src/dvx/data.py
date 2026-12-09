@@ -72,6 +72,22 @@ def _is_valid_unicode(text: str) -> bool:
     return True
 
 
+# checks the three text fields of one row; "where" names the row in any error message
+def _check_fields(system: object, prompt: object, response: object, where: str) -> None:
+    if not isinstance(prompt, str) or not isinstance(response, str):
+        raise DatasetFormatError(f"{where}: prompt and response must be strings")
+    if system is not None and not isinstance(system, str):
+        raise DatasetFormatError(f"{where}: system must be a string")
+    for field_text in (system, prompt, response):
+        if field_text is not None and not _is_valid_unicode(field_text):
+            raise DatasetFormatError(
+                f"{where}: text contains a lone surrogate escape (such as \\ud800), "
+                "which is not valid Unicode"
+            )
+    if not response.strip():
+        raise DatasetFormatError(f"{where}: empty response")
+
+
 # turns one line of JSONL into an Example object, validating the fields and types
 def _parse_line(text: str, n: int) -> Example:
     try:
@@ -86,18 +102,7 @@ def _parse_line(text: str, n: int) -> Example:
         system, prompt, response = _parse_messages(obj["messages"], n)
     else:
         raise DatasetFormatError(f"line {n}: {_MISSING}")
-    if not isinstance(prompt, str) or not isinstance(response, str):
-        raise DatasetFormatError(f"line {n}: prompt and response must be strings")
-    if system is not None and not isinstance(system, str):
-        raise DatasetFormatError(f"line {n}: system must be a string")
-    for field_text in (system, prompt, response):
-        if field_text is not None and not _is_valid_unicode(field_text):
-            raise DatasetFormatError(
-                f"line {n}: text contains a lone surrogate escape (such as \\ud800), "
-                "which is not valid Unicode"
-            )
-    if not response.strip():
-        raise DatasetFormatError(f"line {n}: empty response")
+    _check_fields(system, prompt, response, f"line {n}")
     return Example(prompt=prompt, response=response, system=system, line=n)
 
 
@@ -143,8 +148,8 @@ def sample_examples(examples: list[Example], cap: int, seed: int) -> list[Exampl
 
 
 # loads a specified number of control examples from the Dolly dataset, optionally using a provided
-# list of rows. It raises an error if the requested number of examples exceeds the available
-# examples. It returns Example objects, sampled or the full set.
+# list of rows. Each row gets the same field checks as user data. It raises an error if the
+# requested number of examples exceeds the available examples. It returns the sampled examples.
 def load_control_examples(n: int, seed: int, rows: Iterable[dict] | None = None) -> list[Example]:
     if rows is None:
         from datasets import load_dataset
@@ -155,7 +160,8 @@ def load_control_examples(n: int, seed: int, rows: Iterable[dict] | None = None)
         prompt = row["instruction"]
         if row.get("context"):
             prompt += "\n\n" + row["context"]
+        _check_fields(None, prompt, row["response"], f"{DOLLY_ID} row {i}")
         examples.append(Example(prompt=prompt, response=row["response"], system=None, line=i))
     if n > len(examples):
         raise ValueError(f"requested {n} control examples but only {len(examples)} available")
-    return sample_examples(examples, n, seed) if n < len(examples) else examples
+    return sample_examples(examples, n, seed)
