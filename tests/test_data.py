@@ -1,3 +1,4 @@
+import itertools
 import json
 
 import pytest
@@ -62,6 +63,7 @@ def test_blank_lines_skipped(tmp_path):
     [
         ("{not json", "invalid JSON"),
         ('{"prompt": "p"}', "missing"),
+        ('{"messages": "hi"}', "missing"),
         (MULTI_TURN_LINE, "multi-turn"),
         ('{"prompt": 1, "response": "r"}', "must be strings"),
         ('{"prompt": "p", "response": "r", "system": 1}', "system must be a string"),
@@ -146,3 +148,55 @@ def test_control_from_rows():
     assert {e.prompt for e in load_control_examples(2, 0, rows)} == {"i", "i2\n\nc2"}
     with pytest.raises(ValueError):
         load_control_examples(3, 0, rows)
+
+
+def _chat(*roles):
+    return json.dumps(
+        {"messages": [{"role": r, "content": f"text {i}"} for i, r in enumerate(roles)]}
+    )
+
+
+SHAPE = "expected an optional system message, then one user message and one assistant message"
+
+
+@pytest.mark.parametrize(
+    "roles, msg",
+    [
+        (("assistant", "user"), f"{SHAPE}; got roles [assistant, user]"),
+        (("user",), f"{SHAPE}; got roles [user]"),
+        ((), f"{SHAPE}; got roles []"),
+        (("user", "system", "assistant"), f"{SHAPE}; got roles [user, system, assistant]"),
+        (("user", "assistant", "tool"), f"{SHAPE}; got roles [user, assistant, tool]"),
+        ((None, "assistant"), f"{SHAPE}; got roles [None, assistant]"),
+        (
+            ("system", "system", "user", "assistant"),
+            "more than one system message; got roles [system, system, user, assistant]",
+        ),
+        (
+            ("user", "assistant", "user", "assistant"),
+            (
+                "multi-turn conversations are not supported in v1; "
+                "got roles [user, assistant, user, assistant]"
+            ),
+        ),
+    ],
+)
+def test_chat_errors_name_the_roles_found(tmp_path, roles, msg):
+    p = _write(tmp_path, GOOD + "\n" + _chat(*roles) + "\n")
+    with pytest.raises(DatasetFormatError) as e:
+        load_examples(p)
+    assert str(e.value) == f"line 2: {msg}"
+
+
+def test_chat_lines_are_accepted_and_rejected_exactly_as_before(tmp_path):
+    # Before #6: accepted iff, after one optional leading system message, the roles are
+    # exactly [user, assistant]. Every sequence of up to 4 roles must still agree.
+    for k in range(5):
+        for roles in itertools.product(("system", "user", "assistant", "tool"), repeat=k):
+            rest = roles[1:] if roles[:1] == ("system",) else roles
+            p = _write(tmp_path, _chat(*roles) + "\n")
+            if rest == ("user", "assistant"):
+                assert load_examples(p)[0].response == f"text {k - 1}", roles
+            else:
+                with pytest.raises(DatasetFormatError):
+                    load_examples(p)

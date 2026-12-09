@@ -14,6 +14,8 @@ DOLLY_REVISION = "bdd27f4d94b9c1f951818a7da7fd7aeea5dbff1a"
 
 _MISSING = "missing 'prompt'/'response' or 'messages'"
 _MULTI_TURN = "multi-turn conversations are not supported in v1"
+_SHAPE = "expected an optional system message, then one user message and one assistant message"
+_TWO_SYSTEMS = "more than one system message"
 
 
 # one row of the dataset: the prompt, the response, optional system text, and its line number
@@ -30,25 +32,34 @@ class DatasetFormatError(DvxUserError):
     pass
 
 
-# turns one chat-format line (`messages`) into the system text, prompt and response, and rejects any
-# other shape
+# writes a list of roles as "[user, assistant]" so error messages can show what was found
+def _roles(roles: list) -> str:
+    return "[" + ", ".join(str(r) for r in roles) + "]"
+
+
+# turns one chat-format line (`messages`) into the system text, prompt and response; any other
+# shape is rejected with an error that names the roles it found
 def _parse_messages(messages: object, n: int) -> tuple[str | None, object, object]:
     if not isinstance(messages, list) or not all(
         isinstance(m, dict) and "role" in m and "content" in m for m in messages
     ):
         raise DatasetFormatError(f"line {n}: {_MISSING}")
-    roles = [m["role"] for m in messages]
+    all_roles = [m["role"] for m in messages]
+    got = f"; got roles {_roles(all_roles)}"
+    if all_roles.count("system") > 1:
+        raise DatasetFormatError(f"line {n}: {_TWO_SYSTEMS}{got}")
     system = None
     body = messages
+    roles = all_roles
     if roles and roles[0] == "system":
         system = messages[0]["content"]
         body = messages[1:]
         roles = roles[1:]
     if roles == ["user", "assistant"]:
         return system, body[0]["content"], body[1]["content"]
-    if roles.count("user") > 1 or roles.count("assistant") > 1 or "system" in roles:
-        raise DatasetFormatError(f"line {n}: {_MULTI_TURN}")
-    raise DatasetFormatError(f"line {n}: {_MISSING}")
+    if roles.count("user") > 1 or roles.count("assistant") > 1:
+        raise DatasetFormatError(f"line {n}: {_MULTI_TURN}{got}")
+    raise DatasetFormatError(f"line {n}: {_SHAPE}{got}")
 
 
 # catches a specific kind of broken text that can't be converted back to UTF-8 bytes
