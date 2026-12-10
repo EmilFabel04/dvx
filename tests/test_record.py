@@ -2,12 +2,12 @@ import hashlib
 import json
 import platform
 import re
-import shutil
 import subprocess
 from dataclasses import asdict
 from datetime import datetime
 
 import pytest
+from conftest import needs_checkout, needs_git
 
 from dvx import record
 from dvx.record import (
@@ -132,6 +132,7 @@ def test_env_info():
     assert env["device_name"] == env["processor"]  # cpu (and mps): the chip
 
 
+@needs_checkout
 def test_engine_source_in_this_checkout():
     src = engine_source()
     assert re.fullmatch(r"[0-9a-f]{40}", src["commit"]) and isinstance(src["dirty"], bool)
@@ -145,11 +146,28 @@ def test_engine_source_without_git(monkeypatch):
     assert engine_source() == {"commit": None, "dirty": None, "diff_sha256": None}
 
 
+@needs_git
 def test_engine_source_ignores_an_enclosing_repository(monkeypatch, tmp_path):
-    # An installed dvx inside some other git repo must not report that repo's commit.
-    monkeypatch.setattr(record, "_PACKAGE_DIR", tmp_path / "site-packages" / "dvx")
-    (tmp_path / "site-packages" / "dvx").mkdir(parents=True)
+    # An installed dvx inside some other git repo must not report that repo's commit. The repo
+    # gets a commit, so without the check dvx would find one to report.
+    pkg = tmp_path / "site-packages" / "dvx"
+    pkg.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    ident = ["-c", "user.name=test", "-c", "user.email=test@example.invalid"]
+    commit = ["commit", "-q", "--allow-empty", "-m", "init"]
+    subprocess.run(["git", "-C", str(tmp_path), *ident, *commit], check=True)
+    monkeypatch.setattr(record, "_PACKAGE_DIR", pkg)
+    calls, real = [], record._git
+
+    def spy(*args):
+        out = real(*args)
+        calls.append((args, out))
+        return out
+
+    monkeypatch.setattr(record, "_git", spy)
     assert engine_source() == {"commit": None, "dirty": None, "diff_sha256": None}
+    # git found the enclosing repo (one call, which returned its root), and dvx stopped there
+    assert calls == [(("rev-parse", "--show-toplevel"), str(tmp_path.resolve()))]
 
 
 def test_step_provenance_is_the_hardware_code_and_library_part_of_env():
@@ -159,7 +177,7 @@ def test_step_provenance_is_the_hardware_code_and_library_part_of_env():
     assert prov == {k: env[k] for k in PROVENANCE_KEYS}
 
 
-@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+@needs_git
 def test_diff_sha256_hashes_the_uncommitted_diff(monkeypatch, tmp_path):
     pkg = tmp_path / "src" / "dvx"
     pkg.mkdir(parents=True)

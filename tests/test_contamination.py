@@ -3,7 +3,7 @@ from dataclasses import replace
 import pytest
 from fixtures import benchmark_rows, medmcqa_sample
 
-from dvx.contamination import find_contamination
+from dvx.contamination import MIN_COVERAGE, _words, find_contamination
 from dvx.data import Example
 from dvx.evals.registry import LETTERS, MCQItem, get_suite, load_items
 from dvx.prompting import render_mcq
@@ -22,16 +22,25 @@ def _item(benchmark: str, question: str, options: tuple[str, ...] = ("a", "b")) 
     return MCQItem(benchmark=benchmark, item_id="1", question=question, options=options, answer=0)
 
 
-def test_flags_most_of_an_items_13grams():
+def test_flags_a_snippet_holding_half_the_questions_13grams():
     item = _item("medqa", QUESTION, ("Influenza", "Pneumonia"))
     words = QUESTION.split()  # 26 words; 28 after punctuation splits "45-year-old"
-    snippet = " ".join(words[2:22]).upper() + "!!"  # 10 of the question's 16 13-grams
+    # 8 of the question's 16 13-grams: exactly MIN_COVERAGE
+    snippet = " ".join(words[2:22]).upper() + "!!"
     examples = [_ex(0, "Nothing relevant here at all."), _ex(1, f"Q: {snippet} Answer?")]
     res = find_contamination(examples, [item])
     assert res.flagged_lines == [1]
     assert res.n_flagged == 1
     assert res.by_benchmark == {"medqa": 1}
     assert res.ngram == 13
+
+
+def test_coverage_boundary_is_half_of_the_questions_13grams():
+    assert MIN_COVERAGE == 0.5
+    item = _item("medqa", QUESTION, ("Influenza", "Pneumonia"))
+    words = _words(QUESTION)  # 28 normalized words: 16 13-grams
+    assert find_contamination([_ex(1, " ".join(words[:20]))], [item]).n_flagged == 1  # 8 of 16
+    assert find_contamination([_ex(1, " ".join(words[:19]))], [item]).n_flagged == 0  # 7 of 16
 
 
 def test_a_shared_stock_13gram_does_not_flag():
