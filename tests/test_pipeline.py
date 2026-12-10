@@ -8,10 +8,11 @@ import pytest
 from conftest import TINY, TINY_REV
 
 from dvx.config import PROFILES
-from dvx.data import DatasetFormatError, Example, fingerprint
+from dvx.data import DOLLY_ID, DOLLY_REVISION, DatasetFormatError, Example, fingerprint
 from dvx.errors import DvxUserError
 from dvx.evals.registry import MCQItem, get_suite
-from dvx.record import read_corpus
+from dvx.models import ModelInfo
+from dvx.record import read_corpus, step_provenance
 from dvx.run import pipeline
 from dvx.run.pipeline import RunRequest, resume_run, run_scan, start_run
 from dvx.scan.calibration import CalibrationSet, CalibrationUnavailable, calibration_sha256
@@ -265,8 +266,25 @@ def test_reproducibility_fields(tmp_path):
     for key in ("machine", "processor", "device_name", "ram_bytes"):
         assert env[key], key
     request = json.loads((run_dir(req, rec) / "request.json").read_text())
-    assert request["engine"] == {"commit": env["dvx_commit"], "dirty": env["dvx_dirty"]}
+    assert request["engine"] == {
+        "commit": env["dvx_commit"],
+        "dirty": env["dvx_dirty"],
+        "diff_sha256": env["dvx_diff_sha256"],
+    }
     assert rec.dataset["n_trained"] == 8
+
+
+def test_resume_is_quiet_for_a_request_saved_before_diff_hashes(tmp_path, capsys):
+    req = make_request(tmp_path)
+    rec = run_scan(req, **overrides())
+    out = run_dir(req, rec)
+    (out / "record.json").unlink()
+    saved = json.loads((out / "request.json").read_text())
+    del saved["engine"]["diff_sha256"]
+    (out / "request.json").write_text(json.dumps(saved))
+    capsys.readouterr()
+    resume_run(rec.run_id, req.home, **overrides())
+    assert "warning" not in capsys.readouterr().err
 
 
 def test_unregistered_reference_without_revision_records_the_loaded_commit(tmp_path, monkeypatch):
@@ -340,6 +358,7 @@ def test_baseline_stop(tmp_path):
     )
     assert rec.status == "stopped_baseline"
     assert rec.dataset["n_trained"] is None
+    assert rec.dataset["control"] is None
     assert set(rec.results) == {"duplicates", "contamination", "novelty", "exposure", "baseline"}
     out = run_dir(req, rec)
     assert not (out / "steps" / "tuned_s0.json").exists()
@@ -547,3 +566,159 @@ def test_control_step_saves_the_rows_it_trained_on(tmp_path, monkeypatch):
     trained = finetunes[1][2]  # finetune_lora's examples; tuned runs first, then control
     assert step["control_lines"] == [e.line for e in trained] == list(range(1, 9))
     assert step["control_fingerprint"] == fingerprint(trained)
+
+
+def test_each_step_records_where_it_ran(tmp_path):
+    req = make_request(tmp_path)
+    rec = start_run(req, **overrides())
+    out = run_dir(req, rec)
+    expected = step_provenance("cpu")
+    for path in (out / "steps").glob("*.json"):
+        assert json.loads(path.read_text())["_provenance"] == expected, path.name
+    for name, step in rec.compute["steps"].items():
+        assert step == {"wall_seconds": step["wall_seconds"], **expected}, name
+    assert json.loads((out / "request.json").read_text())["provenance"] == expected
+    for section in ("duplicates", "contamination"):  # step keys starting "_" stay out of results
+        assert not any(k.startswith("_") for k in rec.results[section]), section
+    assert "different code, hardware or library versions" not in (out / "report.md").read_text()
+
+
+def test_record_names_the_control_set(tmp_path):
+    rec = start_run(make_request(tmp_path), **overrides())
+    assert rec.schema_version == 3
+    assert rec.dataset["control"] == {
+        "id": DOLLY_ID,
+        "revision": DOLLY_REVISION,
+        "seed": 0,
+        "n": 8,
+        "fingerprint": fingerprint(fake_control(8, 0)),
+    }
+    assert rec.model["pretrain_tokens"] is None  # the tiny model isn't in the registry
+
+
+def test_no_control_set_without_a_control_arm(tmp_path):
+    assert run_scan(make_request(tmp_path), **overrides()).dataset["control"] is None
+
+
+def test_record_takes_pretraining_tokens_from_the_registry(tmp_path, monkeypatch):
+    info = ModelInfo(TINY, TINY_REV, "test", TINY, date(2024, 1, 1), 1e12)
+    monkeypatch.setattr(pipeline, "model_info", lambda model_id: info)
+    assert run_scan(make_request(tmp_path), **overrides()).model["pretrain_tokens"] == 1e12
+
+
+# rewrites a finished run's files the way dvx before schema 3 saved them, and drops its record
+def make_run_pre_schema_3(req, rec):
+    out = run_dir(req, rec)
+    for path in (out / "steps").glob("*.json"):
+        step = json.loads(path.read_text())
+        for key in ("_provenance", "control_lines", "control_fingerprint"):
+            step.pop(key, None)
+        path.write_text(json.dumps(step))
+    request = json.loads((out / "request.json").read_text())
+    request.pop("provenance")
+    request["engine"].pop("diff_sha256")
+    (out / "request.json").write_text(json.dumps(request))
+    (out / "record.json").unlink()
+    (req.home / "corpus.jsonl").write_text("")
+    return out
+
+
+def test_resume_of_a_run_started_before_schema_3(tmp_path, capsys):
+    req = make_request(tmp_path)
+    rec = start_run(req, **overrides())
+    make_run_pre_schema_3(req, rec)
+    capsys.readouterr()
+    resumed = resume_run(rec.run_id, req.home, **overrides())
+    assert "warning" not in capsys.readouterr().err
+    assert resumed.results == rec.results
+    assert all(s["device"] is None for s in resumed.compute["steps"].values())
+    assert (
+        resumed.dataset["control"]["fingerprint"] is None and resumed.dataset["control"]["n"] == 8
+    )
+
+
+# the same data with every wall_seconds timing removed, since a re-run step takes a new time
+def without_wall_seconds(value):
+    if isinstance(value, dict):
+        return {k: without_wall_seconds(v) for k, v in value.items() if k != "wall_seconds"}
+    return value
+
+
+def test_resume_of_a_half_finished_run_started_before_schema_3(tmp_path):
+    req = make_request(tmp_path)
+    rec = start_run(req, **overrides())
+    out = make_run_pre_schema_3(req, rec)
+    (out / "steps" / "control_s0.json").unlink()
+    resumed = resume_run(rec.run_id, req.home, **overrides())
+    steps = resumed.compute["steps"]
+    assert without_wall_seconds(resumed.results) == without_wall_seconds(rec.results)
+    assert steps["control_s0"]["device"] == "cpu"
+    assert all(s["device"] is None for name, s in steps.items() if name != "control_s0")
+    report = (out / "report.md").read_text()
+    assert (
+        "Steps of this run ran on different code, hardware or library versions; "
+        "see compute.steps in record.json." in report
+    )
+
+
+def test_resume_warns_when_the_hardware_or_libraries_changed(tmp_path, monkeypatch, capsys):
+    req = make_request(tmp_path)
+    rec = run_scan(req, **overrides())
+    (run_dir(req, rec) / "record.json").unlink()
+    real = pipeline.step_provenance
+    torch_then = real("cpu")["torch"]
+    monkeypatch.setattr(
+        pipeline, "step_provenance", lambda device: {**real(device), "torch": "0.0.0"}
+    )
+    capsys.readouterr()
+    resume_run(rec.run_id, req.home, **overrides())
+    err = capsys.readouterr().err
+    assert (
+        f"dvx: warning: run {rec.run_id} was started with torch {torch_then}, now torch 0.0.0"
+        in err
+    )
+
+
+def test_model_checks_run_before_anything_loads(tmp_path, monkeypatch):
+    for name in ("load_suite_items", "load_model"):
+        monkeypatch.setattr(pipeline, name, fail)
+
+    def reject(req):
+        raise DvxUserError("no such model")
+
+    for entry in (start_run, run_scan):
+        with pytest.raises(DvxUserError, match="no such model"):
+            entry(
+                make_request(tmp_path),
+                calibration_fetcher=fail,
+                control_loader=fail,
+                model_checker=reject,
+            )
+    assert not (tmp_path / "home").exists()
+
+
+def test_model_checks_get_the_resolved_request(tmp_path):
+    checked = []
+    req = make_request(tmp_path)
+    run_scan(req, **overrides(model_checker=checked.append))
+    assert checked == [pipeline._resolve_request(req)]
+
+
+def test_check_models_compares_tokenizers_only_for_another_reference(tmp_path, monkeypatch):
+    exists, compared = [], []
+    monkeypatch.setattr(pipeline, "check_model_exists", lambda m, r: exists.append((m, r)))
+    monkeypatch.setattr(pipeline, "check_same_tokenizer", lambda *a: compared.append(a))
+    pipeline.check_models(make_request(tmp_path))  # the reference is the target itself
+    assert exists == [(TINY, TINY_REV)] and compared == []
+    pipeline.check_models(make_request(tmp_path, reference_id="other/model"))
+    assert exists[-1] == ("other/model", None)
+    assert compared == [(TINY, TINY_REV, "other/model", None)]
+
+
+def test_resume_skips_the_model_checks(tmp_path, monkeypatch):
+    req = make_request(tmp_path)
+    rec = run_scan(req, **overrides())
+    (run_dir(req, rec) / "record.json").unlink()
+    monkeypatch.setattr(pipeline, "check_model_exists", fail)
+    monkeypatch.setattr(pipeline, "check_same_tokenizer", fail)
+    assert resume_run(rec.run_id, req.home, **overrides()).status == "scan_only"

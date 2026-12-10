@@ -27,7 +27,15 @@ from transformers.tokenization_utils_base import PreTrainedTokenizerBase
 import dvx
 from dvx.config import PROFILES, Profile, ScanConfig, TrainConfig
 from dvx.contamination import find_contamination
-from dvx.data import Example, fingerprint, load_control_examples, load_examples, sample_examples
+from dvx.data import (
+    DOLLY_ID,
+    DOLLY_REVISION,
+    Example,
+    fingerprint,
+    load_control_examples,
+    load_examples,
+    sample_examples,
+)
 from dvx.errors import DvxUserError
 from dvx.evals.registry import (
     LETTERS,
@@ -47,8 +55,17 @@ from dvx.evals.stats import (
     group_accuracy,
     paired_delta,
 )
-from dvx.models import count_params, load_model, model_info, pick_device, release
+from dvx.models import (
+    check_model_exists,
+    check_same_tokenizer,
+    count_params,
+    load_model,
+    model_info,
+    pick_device,
+    release,
+)
 from dvx.record import (
+    PROVENANCE_KEYS,
     SCHEMA_VERSION,
     RunRecord,
     append_to_corpus,
@@ -57,6 +74,7 @@ from dvx.record import (
     new_run_id,
     read_corpus,
     save_record,
+    step_provenance,
 )
 from dvx.report import render_report
 from dvx.run.steps import cached_step, write_json_atomic
@@ -106,6 +124,24 @@ class RunRequest:
     home: Path
 
 
+# a function that checks a request's models before a new run starts and raises DvxUserError
+# if they cannot be used; start_run and run_scan take one so tests can swap it out
+ModelChecker = Callable[[RunRequest], None]
+
+
+# the default ModelChecker: the target must exist, and so must a reference that is a different
+# model, with the same tokenizer as the target; runs right after the dataset loads
+def check_models(req: RunRequest) -> None:
+    check_model_exists(req.model_id, req.revision)
+    ref_revision = _reference_revision(req)
+    if req.reference_id is not None and (req.reference_id, ref_revision) != (
+        req.model_id,
+        req.revision,
+    ):
+        check_model_exists(req.reference_id, ref_revision)
+        check_same_tokenizer(req.model_id, req.revision, req.reference_id, ref_revision)
+
+
 # one run's working state, passed to every step; resume rebuilds it from request.json
 @dataclass
 class _Run:
@@ -124,6 +160,7 @@ class _Run:
     device: str
     calibration_fetcher: CalibrationFetcher
     control_loader: ControlLoader
+    provenance: dict  # where this run's new steps run: device, dvx commit, library versions
     outputs: dict[str, dict] = field(default_factory=dict)
     reference_revision: str | None = None  # resolved when the reference step runs
 
@@ -138,14 +175,14 @@ class _Run:
         return self.profile.seeds[0]
 
     # runs one step through cached_step, so a resumed run reuses finished steps, and keeps
-    # its output in run.outputs for the later steps and the record
+    # its output in run.outputs for the later steps and the record; new steps save run.provenance
     def step(self, name: str, fn: Callable[[], dict]) -> dict:
-        self.outputs[name] = cached_step(self.dir, name, fn)
+        self.outputs[name] = cached_step(self.dir, name, fn, provenance=self.provenance)
         return self.outputs[name]
 
 
 # a whole run: the scan, the base model's eval and baseline check, then the tuned and control
-# fine-tunes; used by `dvx run`
+# fine-tunes, after the models are checked; used by `dvx run`
 def start_run(
     req: RunRequest,
     *,
@@ -154,6 +191,7 @@ def start_run(
     shots: SuiteItems | None = None,
     calibration_fetcher: CalibrationFetcher = fetch_calibration_texts,
     control_loader: ControlLoader = load_control_examples,
+    model_checker: ModelChecker = check_models,
     device: str | None = None,
     now: datetime | None = None,
 ) -> RunRecord:
@@ -167,11 +205,12 @@ def start_run(
         shots=shots,
         calibration_fetcher=calibration_fetcher,
         control_loader=control_loader,
+        model_checker=model_checker,
         device=device,
     )
 
 
-# the scan only, no training or evaluation; used by `dvx scan`
+# the scan only, no training or evaluation, after the models are checked; used by `dvx scan`
 def run_scan(
     req: RunRequest,
     *,
@@ -180,6 +219,7 @@ def run_scan(
     shots: SuiteItems | None = None,
     calibration_fetcher: CalibrationFetcher = fetch_calibration_texts,
     control_loader: ControlLoader = load_control_examples,
+    model_checker: ModelChecker = check_models,
     device: str | None = None,
     now: datetime | None = None,
 ) -> RunRecord:
@@ -193,12 +233,14 @@ def run_scan(
         shots=shots,
         calibration_fetcher=calibration_fetcher,
         control_loader=control_loader,
+        model_checker=model_checker,
         device=device,
     )
 
 
 # used by `dvx resume`: rebuilds the run from request.json, refuses if the suite version
-# or a profile override differs, then runs _execute so only unfinished steps are redone
+# or a profile override differs, warns if the code or setup changed, then runs _execute so
+# only unfinished steps are redone
 def resume_run(
     run_id: str,
     home: Path,
@@ -249,16 +291,26 @@ def resume_run(
         control_loader=control_loader,
         device=device,
     )
+    _warn_if_setup_changed(run_id, saved.get("provenance"), run.provenance)
     return _execute(run)
 
 
-# starts a fresh run for start_run and run_scan: loads the data, makes a new run id, saves
-# request.json, then hands over to _execute
-def _new_run(req: RunRequest, *, scan_only: bool, now: datetime | None, **resolve) -> RunRecord:
+# starts a fresh run for start_run and run_scan: loads the data, checks the models, makes a new
+# run id, saves request.json (with where the run starts), then hands over to _execute
+def _new_run(
+    req: RunRequest,
+    *,
+    scan_only: bool,
+    now: datetime | None,
+    model_checker: ModelChecker,
+    **resolve,
+) -> RunRecord:
     examples = load_examples(req.data_path)  # first, so format errors fail before any loading
+    req = _resolve_request(req)
+    model_checker(req)  # before any folder, download or model load
     now = now or datetime.now(UTC)
     run_id = new_run_id(now, fingerprint(examples))
-    run = _prepare(_resolve_request(req), run_id, now.isoformat(), scan_only, examples, **resolve)
+    run = _prepare(req, run_id, now.isoformat(), scan_only, examples, **resolve)
     run.dir.mkdir(parents=True)  # FileExistsError rather than reuse another run's steps
     request = {
         "created_at": run.created_at,
@@ -267,6 +319,7 @@ def _new_run(req: RunRequest, *, scan_only: bool, now: datetime | None, **resolv
         "request": _request_to_json(run.req),
         "suite_version": run.suite.version,  # resume refuses another version's cached evals
         "engine": engine_source(),
+        "provenance": run.provenance,
     }
     write_json_atomic(run.dir / "request.json", request, indent=2)
     return _execute(run)
@@ -278,11 +331,11 @@ def _describe(source: dict) -> str:
     return commit + (" (dirty)" if source.get("dirty") else "")
 
 
-# called on resume only: warns if dvx's code differs from when the run started, since
-# the cached steps came from the earlier code
+# called on resume only: warns if the dvx commit or its dirty flag differs from when the run
+# started (the diff hash is not compared, so older saved requests stay quiet)
 def _warn_if_engine_changed(run_id: str, started: dict) -> None:
     now = engine_source()
-    if started != now:
+    if (started.get("commit"), started.get("dirty")) != (now["commit"], now["dirty"]):
         print(
             f"dvx: warning: run {run_id} was started with dvx commit {_describe(started)}, "
             f"now {_describe(now)}; its cached steps came from the earlier code.",
@@ -290,8 +343,29 @@ def _warn_if_engine_changed(run_id: str, started: dict) -> None:
         )
 
 
-# builds the _Run for a new or resumed run: picks the profile, loads the benchmark items
-# and few-shot examples (shots stay empty for a scan) and picks the device
+# the setup fields whose change on resume is worth a warning (the dvx commit has its own)
+_SETUP_KEYS = ("device", "device_name", "torch", "transformers", "peft")
+
+
+# called on resume only: warns if the device or a library version differs from when the run
+# started; a run saved without provenance (before schema 3) stays quiet
+def _warn_if_setup_changed(run_id: str, started: dict | None, now: dict) -> None:
+    if not started:
+        return
+    changed = [k for k in _SETUP_KEYS if started.get(k) != now.get(k)]
+    if changed:
+        before = ", ".join(f"{k} {started.get(k)}" for k in changed)
+        after = ", ".join(f"{k} {now.get(k)}" for k in changed)
+        print(
+            f"dvx: warning: run {run_id} was started with {before}, now {after}; "
+            "its cached steps ran on the earlier setup.",
+            file=sys.stderr,
+        )
+
+
+# builds the _Run for a new or resumed run: picks the profile, loads the benchmark items and
+# few-shot examples (shots stay empty for a scan), picks the device and notes the setup (device,
+# dvx code, library versions) that new steps will save
 def _prepare(
     req: RunRequest,
     run_id: str,
@@ -316,6 +390,7 @@ def _prepare(
         items = load_suite_items(suite)
     if shots is None:
         shots = {} if scan_only else load_suite_shots(suite, items)
+    device = device or pick_device()
     return _Run(
         req=req,
         run_id=run_id,
@@ -327,9 +402,10 @@ def _prepare(
         suite=suite,
         items=items,
         shots=shots,
-        device=device or pick_device(),
+        device=device,
         calibration_fetcher=calibration_fetcher,
         control_loader=control_loader,
+        provenance=step_provenance(device),
     )
 
 
@@ -658,9 +734,10 @@ def _evaluate(run: _Run, model, tok) -> dict:
 # --- assembly -------------------------------------------------------------------------
 
 
-# drops the timing key from a step's output so it is not copied into the results
+# drops the keys starting with "_" (timing, provenance) from a step's output so they are
+# not copied into the results
 def _public(out: dict) -> dict:
-    return {k: v for k, v in out.items() if k != "_wall_seconds"}
+    return {k: v for k, v in out.items() if not k.startswith("_")}
 
 
 # returns why novelty can't be checked (no reference, or under 2 examples), or None if
@@ -784,15 +861,35 @@ def _evaluation(run: _Run) -> dict | None:
     }
 
 
-# lists the time each step took and totals the training tokens and FLOPs, for the record
+# lists the time each step took and where it ran (None for a step saved without that), and
+# totals the training tokens and FLOPs, for the record
 def _compute(run: _Run) -> dict:
     trained = [out["train"] for out in run.outputs.values() if "train" in out]
     return {
         "steps": {
-            name: {"wall_seconds": out["_wall_seconds"]} for name, out in run.outputs.items()
+            name: {
+                "wall_seconds": out["_wall_seconds"],
+                **{k: out.get("_provenance", {}).get(k) for k in PROVENANCE_KEYS},
+            }
+            for name, out in run.outputs.items()
         },
         "tokens_trained_total": sum(t["tokens_trained"] for t in trained),
         "est_flops_total": sum(t["est_flops"] for t in trained),
+    }
+
+
+# says which Dolly rows the control arm trained on, for the record; None if the run has no control
+# step. The fingerprint is None when an older dvx saved the control step without it.
+def _control_record(run: _Run) -> dict | None:
+    out = run.outputs.get(f"control_s{run.seed}")
+    if out is None:
+        return None
+    return {
+        "id": DOLLY_ID,
+        "revision": DOLLY_REVISION,
+        "seed": SEED,
+        "n": out["train"]["n_examples"],
+        "fingerprint": out.get("control_fingerprint"),
     }
 
 
@@ -818,12 +915,14 @@ def _finish(run: _Run, status: str, results: dict, ds: dict, target: dict) -> Ru
             "n_trained": len(ds["train_lines"]) if status == "complete" else None,
             "declared_type": req.declared_type,
             "declared_date_range": _date_range(req),
+            "control": _control_record(run),
         },
         model={
             "id": req.model_id,
             "revision": req.revision,
             "params": target["n_params"],
             "family": model_info(req.model_id).family,
+            "pretrain_tokens": model_info(req.model_id).pretrain_tokens,
             "reference_id": req.reference_id,
             "reference_revision": run.reference_revision,
             "unseen_after": req.unseen_after.isoformat() if req.unseen_after else None,

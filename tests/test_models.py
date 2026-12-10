@@ -1,9 +1,21 @@
 from datetime import date
+from types import SimpleNamespace
 
+import huggingface_hub
 import pytest
 import torch
+from conftest import TINY, TINY_REV
 
-from dvx.models import REGISTRY, model_info, pick_device, release
+from dvx import models
+from dvx.errors import DvxUserError
+from dvx.models import (
+    REGISTRY,
+    check_model_exists,
+    check_same_tokenizer,
+    model_info,
+    pick_device,
+    release,
+)
 
 BASE_REVISIONS = {
     "Qwen/Qwen3-0.6B-Base": "da87bfb608c14b7cf20ba1ce41287e8de496c0cd",
@@ -17,7 +29,8 @@ def test_registry_qwen3_base():
     i = model_info("Qwen/Qwen3-0.6B-Base")
     assert i.reference_id == "Qwen/Qwen3-1.7B-Base" and i.unseen_after == date(2025, 5, 1)
     assert i.revision == "da87bfb608c14b7cf20ba1ce41287e8de496c0cd"
-    assert (i.family, i.params_b, i.pretrain_tokens) == ("qwen3", 0.6, 36e12)
+    assert (i.family, i.pretrain_tokens) == ("qwen3", 36e12)
+    assert not hasattr(i, "params_b")
 
 
 def test_registry_holds_only_pinned_base_checkpoints():
@@ -79,3 +92,51 @@ def test_release_empties_cache_through_helper(tiny, monkeypatch):
     monkeypatch.setattr(dvx.models, "release_cached_memory", calls.append)
     release(model)
     assert [d.type for d in calls] == ["cpu"]
+
+
+def test_check_model_exists_finds_a_cached_pinned_model_offline(monkeypatch):
+    check_model_exists(TINY, TINY_REV)  # warms the cache while online
+    monkeypatch.setattr(huggingface_hub.constants, "HF_HUB_OFFLINE", True)
+    check_model_exists(TINY, TINY_REV)
+
+
+def test_check_model_exists_offline_message_names_the_revision(monkeypatch):
+    def offline(*args, **kwargs):
+        raise huggingface_hub.errors.LocalEntryNotFoundError("x")
+
+    monkeypatch.setattr(models, "hf_hub_download", offline)
+    with pytest.raises(DvxUserError, match="revision abc") as e:
+        check_model_exists("some/model", "abc")
+    assert "some/model" in str(e.value)
+
+
+def test_check_model_exists_rejects_an_invalid_name():
+    with pytest.raises(DvxUserError, match="was not found on the Hugging Face Hub"):
+        check_model_exists("not a model name!!", None)
+
+
+def test_check_model_exists_accepts_a_local_folder_with_a_config(tmp_path):
+    with pytest.raises(DvxUserError, match="has no config.json"):
+        check_model_exists(str(tmp_path), None)
+    (tmp_path / "config.json").write_text("{}")
+    check_model_exists(str(tmp_path), None)
+
+
+def test_check_same_tokenizer_compares_vocabularies(monkeypatch):
+    vocabs = {"a": {"x": 0, "y": 1}, "b": {"x": 0, "y": 1}, "c": {"x": 1, "y": 0}}
+
+    class FakeAutoTokenizer:
+        @staticmethod
+        def from_pretrained(model_id, revision=None):
+            return SimpleNamespace(get_vocab=lambda: vocabs[model_id])
+
+    monkeypatch.setattr(models, "AutoTokenizer", FakeAutoTokenizer)
+    check_same_tokenizer("a", None, "b", None)
+    with pytest.raises(DvxUserError, match="uses a different tokenizer from a"):
+        check_same_tokenizer("a", None, "c", None)
+
+
+@pytest.mark.slow
+def test_check_model_exists_rejects_a_missing_hub_repo():
+    with pytest.raises(DvxUserError, match="was not found"):
+        check_model_exists("hf-internal-testing/dvx-no-such-model", None)

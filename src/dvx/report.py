@@ -194,8 +194,9 @@ def _per_benchmark_table(impact: dict) -> list[str]:
     return lines
 
 
-# the paragraphs for the novelty check (known, learnable or noise examples), or why it
-# could not give a result; used in the Data checks section of the report
+# the paragraphs for the novelty check (known, learnable or noise examples), or why it could not
+# give a result, for the report's Data checks section; the reference line shows even without a
+# noise threshold
 def _novelty_lines(novelty: dict) -> list[str]:
     """Paragraphs: the bucket mix only when the gate passed, else the reason; either way the
     reliability, reference, thresholds, loss quartiles and example items."""
@@ -222,14 +223,16 @@ def _novelty_lines(novelty: dict) -> list[str]:
             f"(gate: at least {rel['min_paired_discrimination']:.2f})."
         )
     ref = novelty.get("reference")
-    if ref and novelty.get("noise_threshold") is not None:
-        out.append(
-            f"Reference model: {ref['id']} (revision {ref['revision']}). Thresholds: known "
-            f"margin {novelty['known_margin']:.2f} nats per token; noise threshold "
-            f"{novelty['noise_threshold']:.2f} nats per token (the "
-            f"{_ordinal(novelty['noise_percentile'])} percentile of mismatched-pair reference "
-            "loss)."
-        )
+    if ref:
+        line = f"Reference model: {ref['id']} (revision {ref['revision']})."
+        if novelty.get("noise_threshold") is not None:
+            line += (
+                f" Thresholds: known margin {novelty['known_margin']:.2f} nats per token; "
+                f"noise threshold {novelty['noise_threshold']:.2f} nats per token (the "
+                f"{_ordinal(novelty['noise_percentile'])} percentile of mismatched-pair "
+                "reference loss)."
+            )
+        out.append(line)
     q = novelty.get("loss_quartiles")
     if q:
         t, r = (" / ".join(f"{v:.2f}" for v in q[k]) for k in ("target", "reference"))
@@ -322,10 +325,24 @@ def _chance_notes(record: dict) -> list[str]:
     return lines
 
 
-# collects the contamination and truncation warnings that apply to this run
+# says when the steps of a resumed run ran on different code, hardware or libraries (their
+# compute.steps entries differ apart from the time); None otherwise, and for older records
+def _provenance_line(record: dict) -> str | None:
+    steps = (record.get("compute") or {}).get("steps") or {}
+    setups = [{k: v for k, v in s.items() if k != "wall_seconds"} for s in steps.values()]
+    if all(s == setups[0] for s in setups):
+        return None
+    return (
+        "Steps of this run ran on different code, hardware or library versions; "
+        "see compute.steps in record.json."
+    )
+
+
+# collects the contamination, truncation and mixed-setup warnings that apply to this run
 def _warnings(record: dict) -> list[str]:
     lines = (
         _contamination_warning(record),
+        _provenance_line(record),
         _truncation_line(record),
         _eval_truncation_line(record),
     )

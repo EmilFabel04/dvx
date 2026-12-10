@@ -114,6 +114,7 @@ def test_no_finite_losses_is_inconclusive():
     assert r.labels == ["excluded"] and r.n_excluded == 1
     r = _classify([1.0], [0.5], mismatched=[], true_pairs=[])
     assert r.status == "inconclusive" and r.reason == "no finite losses to compare"
+    assert r.n_excluded == 0 and r.n_pairs_excluded == 0  # the example's own losses are finite
 
 
 def test_unavailable():

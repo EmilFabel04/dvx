@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import platform
@@ -16,7 +17,7 @@ from typing import Literal
 import dvx
 from dvx.errors import DvxUserError
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 _PACKAGE_DIR = Path(dvx.__file__).resolve().parent
 
 
@@ -24,6 +25,10 @@ _PACKAGE_DIR = Path(dvx.__file__).resolve().parent
 # record.json
 @dataclass
 class RunRecord:
+    """One run's saved record. Schema 3 adds dataset.control, model.pretrain_tokens, per-step
+    provenance in compute.steps and env.dvx_diff_sha256. Check results.novelty.status
+    before using its fractions."""
+
     schema_version: int
     run_id: str
     created_at: str
@@ -58,21 +63,42 @@ def _git(*args: str) -> str:
     ).stdout.strip()
 
 
-# finds which dvx code produced a run (git commit, and whether it had uncommitted changes), for the
-# record
-def engine_source() -> dict:
-    """The git commit of the dvx source tree and whether it has uncommitted changes.
+# like _git, but returns the output as raw bytes, unstripped, so it can be hashed exactly
+def _git_bytes(*args: str) -> bytes:
+    return subprocess.run(
+        ["git", "-C", str(_PACKAGE_DIR), *args],
+        capture_output=True,
+        check=True,
+        timeout=10,
+    ).stdout
 
-    Both None when dvx does not run from a git checkout of itself (for example, an
-    installed wheel, possibly inside some other repository) or git is unavailable.
+
+# finds which dvx code produced a run (git commit, whether it had uncommitted changes, and a hash
+# of those changes), for the record
+def engine_source() -> dict:
+    """The git commit of the dvx source tree, whether it has uncommitted changes, and their hash.
+
+    `diff_sha256` is the SHA-256 hex of the raw `git diff HEAD --binary` when the tree is
+    dirty, so two runs on the same edited code share it, if git's diff settings match (for
+    example diff.noprefix, diff.algorithm or an external diff tool). Untracked files are not
+    covered by the hash, though they still make the tree dirty. It is None when the tree is clean.
+
+    All three are None when dvx does not run from a git checkout of itself (for example,
+    an installed wheel, possibly inside some other repository) or git is unavailable.
     """
+    nothing = {"commit": None, "dirty": None, "diff_sha256": None}
     try:
         top = Path(_git("rev-parse", "--show-toplevel"))
         if (top / "src" / "dvx").resolve() != _PACKAGE_DIR:
-            return {"commit": None, "dirty": None}
-        return {"commit": _git("rev-parse", "HEAD"), "dirty": bool(_git("status", "--porcelain"))}
+            return nothing
+        commit = _git("rev-parse", "HEAD")
+        dirty = bool(_git("status", "--porcelain"))
+        diff_sha256 = None
+        if dirty:
+            diff_sha256 = hashlib.sha256(_git_bytes("diff", "HEAD", "--binary")).hexdigest()
+        return {"commit": commit, "dirty": dirty, "diff_sha256": diff_sha256}
     except (OSError, subprocess.SubprocessError):
-        return {"commit": None, "dirty": None}
+        return nothing
 
 
 # reads the processor name for the record: sysctl on a Mac, /proc/cpuinfo on Linux
@@ -110,25 +136,54 @@ def _device_name(device: str, chip: str | None) -> str | None:
     return chip
 
 
-# gathers library versions, the dvx commit and the hardware into the `env` section of the record
-def env_info(device: str) -> dict:
-    """Library versions, the dvx source commit, and the hardware the run used."""
+# the keys that say which hardware, dvx code and libraries produced a step; step files save them
+# under _provenance, and the record copies them into each compute.steps entry
+PROVENANCE_KEYS = (
+    "device",
+    "device_name",
+    "dvx_commit",
+    "dvx_dirty",
+    "dvx_diff_sha256",
+    "torch",
+    "transformers",
+    "peft",
+)
+
+
+# gathers the hardware, dvx code and library versions that produced a step (PROVENANCE_KEYS)
+def step_provenance(device: str) -> dict:
+    """The part of `env` that can differ from one step of a run to the next."""
+    return _provenance(device, _chip())
+
+
+# builds step_provenance with a chip the caller already read, so env_info reads it only once
+def _provenance(device: str, chip: str | None) -> dict:
     source = engine_source()
-    chip = _chip()
     return {
-        "python": platform.python_version(),
-        "platform": platform.platform(),
+        "device": device,
+        "device_name": _device_name(device, chip),
+        "dvx_commit": source["commit"],
+        "dvx_dirty": source["dirty"],
+        "dvx_diff_sha256": source["diff_sha256"],
         "torch": version("torch"),
         "transformers": version("transformers"),
         "peft": version("peft"),
+    }
+
+
+# gathers step_provenance plus the python, platform, dataset library and machine details into
+# the `env` section of the record
+def env_info(device: str) -> dict:
+    """Library versions, the dvx source commit and diff hash, and the hardware the run used."""
+    chip = _chip()
+    return {
+        **_provenance(device, chip),
+        "python": platform.python_version(),
+        "platform": platform.platform(),
         "datasets": version("datasets"),
-        "device": device,
         "dvx": dvx.__version__,
-        "dvx_commit": source["commit"],
-        "dvx_dirty": source["dirty"],
         "machine": platform.machine(),
         "processor": chip,
-        "device_name": _device_name(device, chip),
         "ram_bytes": _ram_bytes(),
     }
 

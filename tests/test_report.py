@@ -426,3 +426,41 @@ def test_summary_has_chance_notes_and_sample_notes():
     assert "Note: medqa is at or below chance for the base model (-1.5 pp vs. chance" in s
     assert "Measured on a sample of 20,000 of 30,000 examples." in s
     assert "Impact measured by training on 5,000 of 30,000 examples." in s
+
+
+def test_reference_line_shows_without_a_noise_threshold():
+    rec = sample_record(
+        results={
+            "novelty": {
+                "status": "inconclusive",
+                "reason": "no finite losses to compare",
+                "noise_threshold": None,
+                "reliability": None,
+                "loss_quartiles": None,
+            }
+        }
+    )
+    r = render_report(rec)
+    assert "Reference model: Qwen/Qwen3-1.7B-Base (revision refrev456)." in r
+    assert "Thresholds:" not in r
+
+
+MIXED = (
+    "Steps of this run ran on different code, hardware or library versions; "
+    "see compute.steps in record.json."
+)
+
+
+def test_report_flags_steps_that_ran_on_different_setups():
+    old = {"a": {"wall_seconds": 1.0}, "b": {"wall_seconds": 2.0}}  # schema 2: wall_seconds only
+    assert MIXED not in render_report(sample_record(compute={"steps": old}))
+    same = {
+        "a": {"wall_seconds": 1.0, "device": "cuda"},
+        "b": {"wall_seconds": 2.0, "device": "cuda"},
+    }
+    assert MIXED not in render_report(sample_record(compute={"steps": same}))
+    mixed = {
+        "a": {"wall_seconds": 1.0, "device": "cuda"},
+        "b": {"wall_seconds": 2.0, "device": "mps"},
+    }
+    assert MIXED in render_report(sample_record(compute={"steps": mixed}))
