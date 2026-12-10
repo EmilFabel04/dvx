@@ -278,11 +278,11 @@ def _describe(source: dict) -> str:
     return commit + (" (dirty)" if source.get("dirty") else "")
 
 
-# called on resume only: warns if dvx's code differs from when the run started, since
-# the cached steps came from the earlier code
+# called on resume only: warns if the dvx commit or its dirty flag differs from when the run
+# started (the diff hash is not compared, so older saved requests stay quiet)
 def _warn_if_engine_changed(run_id: str, started: dict) -> None:
     now = engine_source()
-    if started != now:
+    if (started.get("commit"), started.get("dirty")) != (now["commit"], now["dirty"]):
         print(
             f"dvx: warning: run {run_id} was started with dvx commit {_describe(started)}, "
             f"now {_describe(now)}; its cached steps came from the earlier code.",

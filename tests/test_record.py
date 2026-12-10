@@ -1,6 +1,9 @@
+import hashlib
 import json
 import platform
 import re
+import shutil
+import subprocess
 from dataclasses import asdict
 from datetime import datetime
 
@@ -8,6 +11,7 @@ import pytest
 
 from dvx import record
 from dvx.record import (
+    PROVENANCE_KEYS,
     SCHEMA_VERSION,
     RunRecord,
     append_to_corpus,
@@ -16,6 +20,7 @@ from dvx.record import (
     new_run_id,
     read_corpus,
     save_record,
+    step_provenance,
 )
 
 
@@ -120,7 +125,7 @@ def test_env_info():
     env = env_info("cpu")
     assert set(env) == {
         "python", "platform", "torch", "transformers", "peft", "datasets", "device", "dvx",
-        "dvx_commit", "dvx_dirty", "machine", "processor", "device_name", "ram_bytes",
+        "dvx_commit", "dvx_dirty", "dvx_diff_sha256", "machine", "processor", "device_name", "ram_bytes",
     }  # fmt: skip
     assert env["device"] == "cpu" and env["ram_bytes"] > 0
     assert env["machine"] == platform.machine()
@@ -137,11 +142,46 @@ def test_engine_source_without_git(monkeypatch):
         raise FileNotFoundError("git")
 
     monkeypatch.setattr(record.subprocess, "run", no_git)
-    assert engine_source() == {"commit": None, "dirty": None}
+    assert engine_source() == {"commit": None, "dirty": None, "diff_sha256": None}
 
 
 def test_engine_source_ignores_an_enclosing_repository(monkeypatch, tmp_path):
     # An installed dvx inside some other git repo must not report that repo's commit.
     monkeypatch.setattr(record, "_PACKAGE_DIR", tmp_path / "site-packages" / "dvx")
     (tmp_path / "site-packages" / "dvx").mkdir(parents=True)
-    assert engine_source() == {"commit": None, "dirty": None}
+    assert engine_source() == {"commit": None, "dirty": None, "diff_sha256": None}
+
+
+def test_step_provenance_is_the_hardware_code_and_library_part_of_env():
+    prov = step_provenance("cpu")
+    assert tuple(prov) == PROVENANCE_KEYS and prov["device"] == "cpu"
+    env = env_info("cpu")
+    assert prov == {k: env[k] for k in PROVENANCE_KEYS}
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_diff_sha256_hashes_the_uncommitted_diff(monkeypatch, tmp_path):
+    pkg = tmp_path / "src" / "dvx"
+    pkg.mkdir(parents=True)
+    (pkg / "a.py").write_text("x = 1\n")
+    git = [
+        "git",
+        "-C",
+        str(tmp_path),
+        "-c",
+        "user.name=test",
+        "-c",
+        "user.email=test@example.invalid",
+    ]
+    for args in (["init", "-q"], ["add", "."], ["commit", "-q", "-m", "init"]):
+        subprocess.run([*git, *args], check=True)
+    monkeypatch.setattr(record, "_PACKAGE_DIR", pkg.resolve())
+    assert engine_source()["diff_sha256"] is None  # clean
+    (tmp_path / "notes.txt").write_text("untracked\n")
+    src = engine_source()
+    assert src["dirty"] is True and src["diff_sha256"] == hashlib.sha256(b"").hexdigest()
+    (pkg / "a.py").write_text("x = 2\n")
+    diff = subprocess.run(
+        [*git, "diff", "HEAD", "--binary"], capture_output=True, check=True
+    ).stdout
+    assert engine_source()["diff_sha256"] == hashlib.sha256(diff).hexdigest()

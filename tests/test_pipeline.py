@@ -265,8 +265,25 @@ def test_reproducibility_fields(tmp_path):
     for key in ("machine", "processor", "device_name", "ram_bytes"):
         assert env[key], key
     request = json.loads((run_dir(req, rec) / "request.json").read_text())
-    assert request["engine"] == {"commit": env["dvx_commit"], "dirty": env["dvx_dirty"]}
+    assert request["engine"] == {
+        "commit": env["dvx_commit"],
+        "dirty": env["dvx_dirty"],
+        "diff_sha256": env["dvx_diff_sha256"],
+    }
     assert rec.dataset["n_trained"] == 8
+
+
+def test_resume_is_quiet_for_a_request_saved_before_diff_hashes(tmp_path, capsys):
+    req = make_request(tmp_path)
+    rec = run_scan(req, **overrides())
+    out = run_dir(req, rec)
+    (out / "record.json").unlink()
+    saved = json.loads((out / "request.json").read_text())
+    del saved["engine"]["diff_sha256"]
+    (out / "request.json").write_text(json.dumps(saved))
+    capsys.readouterr()
+    resume_run(rec.run_id, req.home, **overrides())
+    assert "warning" not in capsys.readouterr().err
 
 
 def test_unregistered_reference_without_revision_records_the_loaded_commit(tmp_path, monkeypatch):
