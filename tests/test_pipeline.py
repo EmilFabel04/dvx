@@ -322,6 +322,23 @@ def test_resume_warns_when_the_engine_source_changed(tmp_path, monkeypatch, caps
     assert f"now {'f' * 40} (dirty)" in err
 
 
+def test_resume_warning_says_unknown_for_a_run_started_outside_a_checkout(
+    tmp_path, monkeypatch, capsys
+):
+    req = make_request(tmp_path)
+    monkeypatch.setattr(
+        pipeline, "engine_source", lambda: {"commit": None, "dirty": None, "diff_sha256": None}
+    )
+    rec = run_scan(req, **overrides())
+    (run_dir(req, rec) / "record.json").unlink()
+    capsys.readouterr()
+    other = {"commit": "f" * 40, "dirty": True, "diff_sha256": None}
+    monkeypatch.setattr(pipeline, "engine_source", lambda: other)
+    resume_run(rec.run_id, req.home, **overrides())
+    err = capsys.readouterr().err
+    assert "was started with dvx commit unknown, now " + "f" * 40 + " (dirty)" in err
+
+
 def test_resume_is_quiet_when_the_engine_source_matches(tmp_path, capsys):
     req = make_request(tmp_path)
     rec = run_scan(req, **overrides())

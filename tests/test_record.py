@@ -148,10 +148,14 @@ def test_engine_source_without_git(monkeypatch):
 
 @needs_git
 def test_engine_source_ignores_an_enclosing_repository(monkeypatch, tmp_path):
-    # An installed dvx inside some other git repo must not report that repo's commit.
+    # An installed dvx inside some other git repo must not report that repo's commit. The repo
+    # gets a commit, so without the check dvx would find one to report.
     pkg = tmp_path / "site-packages" / "dvx"
     pkg.mkdir(parents=True)
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    ident = ["-c", "user.name=test", "-c", "user.email=test@example.invalid"]
+    commit = ["commit", "-q", "--allow-empty", "-m", "init"]
+    subprocess.run(["git", "-C", str(tmp_path), *ident, *commit], check=True)
     monkeypatch.setattr(record, "_PACKAGE_DIR", pkg)
     calls, real = [], record._git
 

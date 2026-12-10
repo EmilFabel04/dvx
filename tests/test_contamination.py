@@ -22,12 +22,11 @@ def _item(benchmark: str, question: str, options: tuple[str, ...] = ("a", "b")) 
     return MCQItem(benchmark=benchmark, item_id="1", question=question, options=options, answer=0)
 
 
-def test_flags_a_snippet_holding_half_an_items_13grams():
+def test_flags_a_snippet_holding_half_the_questions_13grams():
     item = _item("medqa", QUESTION, ("Influenza", "Pneumonia"))
     words = QUESTION.split()  # 26 words; 28 after punctuation splits "45-year-old"
-    snippet = (
-        " ".join(words[2:22]).upper() + "!!"
-    )  # 8 of the question's 16 13-grams: exactly MIN_COVERAGE
+    # 8 of the question's 16 13-grams: exactly MIN_COVERAGE
+    snippet = " ".join(words[2:22]).upper() + "!!"
     examples = [_ex(0, "Nothing relevant here at all."), _ex(1, f"Q: {snippet} Answer?")]
     res = find_contamination(examples, [item])
     assert res.flagged_lines == [1]

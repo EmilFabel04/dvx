@@ -10,7 +10,7 @@ TINY_REV = "9fb191250dd56d0ba7ec9785a025ed29c03d5998"
 
 needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
 needs_checkout = pytest.mark.skipif(
-    engine_source()["commit"] is None, reason="needs a git checkout of dvx"
+    engine_source()["commit"] is None, reason="needs git and a git checkout of dvx"
 )
 
 
