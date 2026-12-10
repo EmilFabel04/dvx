@@ -647,3 +647,48 @@ def test_resume_warns_when_the_hardware_or_libraries_changed(tmp_path, monkeypat
         f"dvx: warning: run {rec.run_id} was started with torch {torch_then}, now torch 0.0.0"
         in err
     )
+
+
+def test_model_checks_run_before_anything_loads(tmp_path, monkeypatch):
+    for name in ("load_suite_items", "load_model"):
+        monkeypatch.setattr(pipeline, name, fail)
+
+    def reject(req):
+        raise DvxUserError("no such model")
+
+    for entry in (start_run, run_scan):
+        with pytest.raises(DvxUserError, match="no such model"):
+            entry(
+                make_request(tmp_path),
+                calibration_fetcher=fail,
+                control_loader=fail,
+                model_checker=reject,
+            )
+    assert not (tmp_path / "home").exists()
+
+
+def test_model_checks_get_the_resolved_request(tmp_path):
+    checked = []
+    req = make_request(tmp_path)
+    run_scan(req, **overrides(model_checker=checked.append))
+    assert checked == [pipeline._resolve_request(req)]
+
+
+def test_check_models_compares_tokenizers_only_for_another_reference(tmp_path, monkeypatch):
+    exists, compared = [], []
+    monkeypatch.setattr(pipeline, "check_model_exists", lambda m, r: exists.append((m, r)))
+    monkeypatch.setattr(pipeline, "check_same_tokenizer", lambda *a: compared.append(a))
+    pipeline.check_models(make_request(tmp_path))  # the reference is the target itself
+    assert exists == [(TINY, TINY_REV)] and compared == []
+    pipeline.check_models(make_request(tmp_path, reference_id="other/model"))
+    assert exists[-1] == ("other/model", None)
+    assert compared == [(TINY, TINY_REV, "other/model", None)]
+
+
+def test_resume_skips_the_model_checks(tmp_path, monkeypatch):
+    req = make_request(tmp_path)
+    rec = run_scan(req, **overrides())
+    (run_dir(req, rec) / "record.json").unlink()
+    monkeypatch.setattr(pipeline, "check_model_exists", fail)
+    monkeypatch.setattr(pipeline, "check_same_tokenizer", fail)
+    assert resume_run(rec.run_id, req.home, **overrides()).status == "scan_only"

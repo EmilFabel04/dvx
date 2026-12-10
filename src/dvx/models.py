@@ -3,11 +3,22 @@
 import gc
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
 
 import torch
+from huggingface_hub import hf_hub_download
+from huggingface_hub.errors import (
+    HFValidationError,
+    LocalEntryNotFoundError,
+    RemoteEntryNotFoundError,
+    RepositoryNotFoundError,
+    RevisionNotFoundError,
+)
 from torch import nn
 from transformers import AutoModelForCausalLM, AutoTokenizer, PreTrainedModel
 from transformers.tokenization_utils_base import PreTrainedTokenizerBase
+
+from dvx.errors import DvxUserError
 
 
 # this is what dvx knows about the model, modelid, revision, family, reference,
@@ -135,3 +146,44 @@ def release(model: PreTrainedModel) -> None:
     model.to("meta")
     gc.collect()
     release_cached_memory(device)
+
+
+# fails early with a clear message if the model name or revision is wrong: a local folder needs a
+# config.json, anything else must have one on the Hub (or in the cache when offline)
+def check_model_exists(model_id: str, revision: str | None) -> None:
+    if Path(model_id).is_dir():
+        if not (Path(model_id) / "config.json").is_file():
+            raise DvxUserError(f"model folder {model_id} has no config.json")
+        return
+    try:
+        hf_hub_download(model_id, "config.json", revision=revision)
+    except (
+        RepositoryNotFoundError,
+        RevisionNotFoundError,
+        RemoteEntryNotFoundError,
+        HFValidationError,
+    ) as e:
+        raise DvxUserError(
+            f"model {model_id} (revision {revision or 'main'}) was not found on the Hugging Face "
+            "Hub; check the name, the revision and that you have access"
+        ) from e
+    except LocalEntryNotFoundError as e:
+        raise DvxUserError(
+            f"cannot check model {model_id}: the Hugging Face Hub is unreachable and its "
+            "config.json is not cached"
+        ) from e
+
+
+# stops the run if the reference model's vocabulary differs from the target's, because novelty
+# compares per-token losses and that only makes sense with one shared tokenizer
+def check_same_tokenizer(
+    target_id: str, target_revision: str | None, reference_id: str, reference_revision: str | None
+) -> None:
+    target = AutoTokenizer.from_pretrained(target_id, revision=target_revision)
+    reference = AutoTokenizer.from_pretrained(reference_id, revision=reference_revision)
+    if target.get_vocab() != reference.get_vocab():
+        raise DvxUserError(
+            f"reference model {reference_id} uses a different tokenizer from {target_id}. "
+            "Novelty compares per-token losses, so the two must share a tokenizer: use a "
+            "reference from the target's model family."
+        )

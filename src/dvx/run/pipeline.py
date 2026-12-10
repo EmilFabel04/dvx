@@ -55,7 +55,15 @@ from dvx.evals.stats import (
     group_accuracy,
     paired_delta,
 )
-from dvx.models import count_params, load_model, model_info, pick_device, release
+from dvx.models import (
+    check_model_exists,
+    check_same_tokenizer,
+    count_params,
+    load_model,
+    model_info,
+    pick_device,
+    release,
+)
 from dvx.record import (
     PROVENANCE_KEYS,
     SCHEMA_VERSION,
@@ -116,6 +124,24 @@ class RunRequest:
     home: Path
 
 
+# a function that checks a request's models before a new run starts and raises DvxUserError
+# if they cannot be used; start_run and run_scan take one so tests can swap it out
+ModelChecker = Callable[[RunRequest], None]
+
+
+# the default ModelChecker: the target must exist, and so must a reference that is a different
+# model, with the same tokenizer as the target; runs right after the dataset loads
+def check_models(req: RunRequest) -> None:
+    check_model_exists(req.model_id, req.revision)
+    ref_revision = _reference_revision(req)
+    if req.reference_id is not None and (req.reference_id, ref_revision) != (
+        req.model_id,
+        req.revision,
+    ):
+        check_model_exists(req.reference_id, ref_revision)
+        check_same_tokenizer(req.model_id, req.revision, req.reference_id, ref_revision)
+
+
 # one run's working state, passed to every step; resume rebuilds it from request.json
 @dataclass
 class _Run:
@@ -156,7 +182,7 @@ class _Run:
 
 
 # a whole run: the scan, the base model's eval and baseline check, then the tuned and control
-# fine-tunes; used by `dvx run`
+# fine-tunes, after the models are checked; used by `dvx run`
 def start_run(
     req: RunRequest,
     *,
@@ -165,6 +191,7 @@ def start_run(
     shots: SuiteItems | None = None,
     calibration_fetcher: CalibrationFetcher = fetch_calibration_texts,
     control_loader: ControlLoader = load_control_examples,
+    model_checker: ModelChecker = check_models,
     device: str | None = None,
     now: datetime | None = None,
 ) -> RunRecord:
@@ -178,11 +205,12 @@ def start_run(
         shots=shots,
         calibration_fetcher=calibration_fetcher,
         control_loader=control_loader,
+        model_checker=model_checker,
         device=device,
     )
 
 
-# the scan only, no training or evaluation; used by `dvx scan`
+# the scan only, no training or evaluation, after the models are checked; used by `dvx scan`
 def run_scan(
     req: RunRequest,
     *,
@@ -191,6 +219,7 @@ def run_scan(
     shots: SuiteItems | None = None,
     calibration_fetcher: CalibrationFetcher = fetch_calibration_texts,
     control_loader: ControlLoader = load_control_examples,
+    model_checker: ModelChecker = check_models,
     device: str | None = None,
     now: datetime | None = None,
 ) -> RunRecord:
@@ -204,6 +233,7 @@ def run_scan(
         shots=shots,
         calibration_fetcher=calibration_fetcher,
         control_loader=control_loader,
+        model_checker=model_checker,
         device=device,
     )
 
@@ -265,13 +295,22 @@ def resume_run(
     return _execute(run)
 
 
-# starts a fresh run for start_run and run_scan: loads the data, makes a new run id, saves
-# request.json (with where the run starts), then hands over to _execute
-def _new_run(req: RunRequest, *, scan_only: bool, now: datetime | None, **resolve) -> RunRecord:
+# starts a fresh run for start_run and run_scan: loads the data, checks the models, makes a new
+# run id, saves request.json (with where the run starts), then hands over to _execute
+def _new_run(
+    req: RunRequest,
+    *,
+    scan_only: bool,
+    now: datetime | None,
+    model_checker: ModelChecker,
+    **resolve,
+) -> RunRecord:
     examples = load_examples(req.data_path)  # first, so format errors fail before any loading
+    req = _resolve_request(req)
+    model_checker(req)  # before any folder, download or model load
     now = now or datetime.now(UTC)
     run_id = new_run_id(now, fingerprint(examples))
-    run = _prepare(_resolve_request(req), run_id, now.isoformat(), scan_only, examples, **resolve)
+    run = _prepare(req, run_id, now.isoformat(), scan_only, examples, **resolve)
     run.dir.mkdir(parents=True)  # FileExistsError rather than reuse another run's steps
     request = {
         "created_at": run.created_at,
