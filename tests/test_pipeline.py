@@ -12,7 +12,7 @@ from dvx.data import DOLLY_ID, DOLLY_REVISION, DatasetFormatError, Example, fing
 from dvx.errors import DvxUserError
 from dvx.evals.registry import MCQItem, get_suite
 from dvx.models import ModelInfo
-from dvx.record import read_corpus, step_provenance
+from dvx.record import engine_source, read_corpus, step_provenance
 from dvx.run import pipeline
 from dvx.run.pipeline import RunRequest, resume_run, run_scan, start_run
 from dvx.scan.calibration import CalibrationSet, CalibrationUnavailable, calibration_sha256
@@ -262,7 +262,8 @@ def test_reproducibility_fields(tmp_path):
         "n_unseen": len(UNSEEN),
     }
     env = rec.env
-    assert re.fullmatch(r"[0-9a-f]{40}", env["dvx_commit"]) and isinstance(env["dvx_dirty"], bool)
+    assert env["dvx_commit"] == engine_source()["commit"]
+    assert env["dvx_dirty"] == engine_source()["dirty"]
     for key in ("machine", "processor", "device_name", "ram_bytes"):
         assert env[key], key
     request = json.loads((run_dir(req, rec) / "request.json").read_text())
@@ -314,7 +315,10 @@ def test_resume_warns_when_the_engine_source_changed(tmp_path, monkeypatch, caps
     monkeypatch.setattr(pipeline, "engine_source", lambda: other)
     resume_run(rec.run_id, req.home, **overrides())
     err = capsys.readouterr().err
-    assert f"dvx: warning: run {rec.run_id} was started with dvx commit {started['commit']}" in err
+    assert (
+        f"dvx: warning: run {rec.run_id} was started with dvx commit {pipeline._describe(started)},"
+        in err
+    )
     assert f"now {'f' * 40} (dirty)" in err
 
 
