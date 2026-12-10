@@ -154,9 +154,16 @@ def test_engine_source_ignores_an_enclosing_repository(monkeypatch, tmp_path):
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     monkeypatch.setattr(record, "_PACKAGE_DIR", pkg)
     calls, real = [], record._git
-    monkeypatch.setattr(record, "_git", lambda *a: calls.append(a) or real(*a))
+
+    def spy(*args):
+        out = real(*args)
+        calls.append((args, out))
+        return out
+
+    monkeypatch.setattr(record, "_git", spy)
     assert engine_source() == {"commit": None, "dirty": None, "diff_sha256": None}
-    assert calls == [("rev-parse", "--show-toplevel")]  # found the enclosing repo, then stopped
+    # git found the enclosing repo (one call, which returned its root), and dvx stopped there
+    assert calls == [(("rev-parse", "--show-toplevel"), str(tmp_path.resolve()))]
 
 
 def test_step_provenance_is_the_hardware_code_and_library_part_of_env():
