@@ -169,8 +169,9 @@ def check_model_exists(model_id: str, revision: str | None) -> None:
         ) from e
     except LocalEntryNotFoundError as e:
         raise DvxUserError(
-            f"cannot check model {model_id}: the Hugging Face Hub is unreachable and its "
-            "config.json is not cached"
+            f"cannot check model {model_id} (revision {revision or 'main'}): the Hugging Face "
+            "Hub is unreachable or offline mode is on, and that revision's config.json is not "
+            "cached"
         ) from e
 
 

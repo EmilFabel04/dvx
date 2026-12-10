@@ -79,8 +79,9 @@ def engine_source() -> dict:
     """The git commit of the dvx source tree, whether it has uncommitted changes, and their hash.
 
     `diff_sha256` is the SHA-256 hex of the raw `git diff HEAD --binary` when the tree is
-    dirty, so two runs on the same edited code share it. Untracked files are not covered by
-    the hash, though they still make the tree dirty. It is None when the tree is clean.
+    dirty, so two runs on the same edited code share it, if git's diff settings match (for
+    example diff.noprefix, diff.algorithm or an external diff tool). Untracked files are not
+    covered by the hash, though they still make the tree dirty. It is None when the tree is clean.
 
     All three are None when dvx does not run from a git checkout of itself (for example,
     an installed wheel, possibly inside some other repository) or git is unavailable.
@@ -135,7 +136,8 @@ def _device_name(device: str, chip: str | None) -> str | None:
     return chip
 
 
-# the keys that say which hardware, dvx code and libraries produced a step, in record order
+# the keys that say which hardware, dvx code and libraries produced a step; step files save them
+# under _provenance, and the record copies them into each compute.steps entry
 PROVENANCE_KEYS = (
     "device",
     "device_name",

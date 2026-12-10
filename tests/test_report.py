@@ -452,7 +452,8 @@ MIXED = (
 
 
 def test_report_flags_steps_that_ran_on_different_setups():
-    assert MIXED not in render_report(sample_record())  # schema 2: steps hold only wall_seconds
+    old = {"a": {"wall_seconds": 1.0}, "b": {"wall_seconds": 2.0}}  # schema 2: wall_seconds only
+    assert MIXED not in render_report(sample_record(compute={"steps": old}))
     same = {
         "a": {"wall_seconds": 1.0, "device": "cuda"},
         "b": {"wall_seconds": 2.0, "device": "cuda"},

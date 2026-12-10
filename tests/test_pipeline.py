@@ -606,9 +606,8 @@ def test_record_takes_pretraining_tokens_from_the_registry(tmp_path, monkeypatch
     assert run_scan(make_request(tmp_path), **overrides()).model["pretrain_tokens"] == 1e12
 
 
-def test_resume_of_a_run_started_before_schema_3(tmp_path, capsys):
-    req = make_request(tmp_path)
-    rec = start_run(req, **overrides())
+# rewrites a finished run's files the way dvx before schema 3 saved them, and drops its record
+def make_run_pre_schema_3(req, rec):
     out = run_dir(req, rec)
     for path in (out / "steps").glob("*.json"):
         step = json.loads(path.read_text())
@@ -621,6 +620,13 @@ def test_resume_of_a_run_started_before_schema_3(tmp_path, capsys):
     (out / "request.json").write_text(json.dumps(request))
     (out / "record.json").unlink()
     (req.home / "corpus.jsonl").write_text("")
+    return out
+
+
+def test_resume_of_a_run_started_before_schema_3(tmp_path, capsys):
+    req = make_request(tmp_path)
+    rec = start_run(req, **overrides())
+    make_run_pre_schema_3(req, rec)
     capsys.readouterr()
     resumed = resume_run(rec.run_id, req.home, **overrides())
     assert "warning" not in capsys.readouterr().err
@@ -628,6 +634,30 @@ def test_resume_of_a_run_started_before_schema_3(tmp_path, capsys):
     assert all(s["device"] is None for s in resumed.compute["steps"].values())
     assert (
         resumed.dataset["control"]["fingerprint"] is None and resumed.dataset["control"]["n"] == 8
+    )
+
+
+# the same data with every wall_seconds timing removed, since a re-run step takes a new time
+def without_wall_seconds(value):
+    if isinstance(value, dict):
+        return {k: without_wall_seconds(v) for k, v in value.items() if k != "wall_seconds"}
+    return value
+
+
+def test_resume_of_a_half_finished_run_started_before_schema_3(tmp_path):
+    req = make_request(tmp_path)
+    rec = start_run(req, **overrides())
+    out = make_run_pre_schema_3(req, rec)
+    (out / "steps" / "control_s0.json").unlink()
+    resumed = resume_run(rec.run_id, req.home, **overrides())
+    steps = resumed.compute["steps"]
+    assert without_wall_seconds(resumed.results) == without_wall_seconds(rec.results)
+    assert steps["control_s0"]["device"] == "cpu"
+    assert all(s["device"] is None for name, s in steps.items() if name != "control_s0")
+    report = (out / "report.md").read_text()
+    assert (
+        "Steps of this run ran on different code, hardware or library versions; "
+        "see compute.steps in record.json." in report
     )
 
 

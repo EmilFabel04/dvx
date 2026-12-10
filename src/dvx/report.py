@@ -194,8 +194,9 @@ def _per_benchmark_table(impact: dict) -> list[str]:
     return lines
 
 
-# the paragraphs for the novelty check (known, learnable or noise examples), or why it
-# could not give a result; the reference model line shows even when there is no threshold
+# the paragraphs for the novelty check (known, learnable or noise examples), or why it could not
+# give a result, for the report's Data checks section; the reference line shows even without a
+# noise threshold
 def _novelty_lines(novelty: dict) -> list[str]:
     """Paragraphs: the bucket mix only when the gate passed, else the reason; either way the
     reliability, reference, thresholds, loss quartiles and example items."""

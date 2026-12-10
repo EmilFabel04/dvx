@@ -95,8 +95,19 @@ def test_release_empties_cache_through_helper(tiny, monkeypatch):
 
 
 def test_check_model_exists_finds_a_cached_pinned_model_offline(monkeypatch):
+    check_model_exists(TINY, TINY_REV)  # warms the cache while online
     monkeypatch.setattr(huggingface_hub.constants, "HF_HUB_OFFLINE", True)
     check_model_exists(TINY, TINY_REV)
+
+
+def test_check_model_exists_offline_message_names_the_revision(monkeypatch):
+    def offline(*args, **kwargs):
+        raise huggingface_hub.errors.LocalEntryNotFoundError("x")
+
+    monkeypatch.setattr(models, "hf_hub_download", offline)
+    with pytest.raises(DvxUserError, match="revision abc") as e:
+        check_model_exists("some/model", "abc")
+    assert "some/model" in str(e.value)
 
 
 def test_check_model_exists_rejects_an_invalid_name():

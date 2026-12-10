@@ -363,8 +363,9 @@ def _warn_if_setup_changed(run_id: str, started: dict | None, now: dict) -> None
         )
 
 
-# builds the _Run for a new or resumed run: picks the profile, loads the benchmark items
-# and few-shot examples (shots stay empty for a scan), picks the device and records its setup
+# builds the _Run for a new or resumed run: picks the profile, loads the benchmark items and
+# few-shot examples (shots stay empty for a scan), picks the device and notes the setup (device,
+# dvx code, library versions) that new steps will save
 def _prepare(
     req: RunRequest,
     run_id: str,
@@ -878,7 +879,7 @@ def _compute(run: _Run) -> dict:
 
 
 # says which Dolly rows the control arm trained on, for the record; None if the run has no control
-# step. The fingerprint is None for a run resumed from before it was saved with the step.
+# step. The fingerprint is None when an older dvx saved the control step without it.
 def _control_record(run: _Run) -> dict | None:
     out = run.outputs.get(f"control_s{run.seed}")
     if out is None:
