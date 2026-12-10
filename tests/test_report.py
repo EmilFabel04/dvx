@@ -426,3 +426,20 @@ def test_summary_has_chance_notes_and_sample_notes():
     assert "Note: medqa is at or below chance for the base model (-1.5 pp vs. chance" in s
     assert "Measured on a sample of 20,000 of 30,000 examples." in s
     assert "Impact measured by training on 5,000 of 30,000 examples." in s
+
+
+def test_reference_line_shows_without_a_noise_threshold():
+    rec = sample_record(
+        results={
+            "novelty": {
+                "status": "inconclusive",
+                "reason": "no finite losses to compare",
+                "noise_threshold": None,
+                "reliability": None,
+                "loss_quartiles": None,
+            }
+        }
+    )
+    r = render_report(rec)
+    assert "Reference model: Qwen/Qwen3-1.7B-Base (revision refrev456)." in r
+    assert "Thresholds:" not in r

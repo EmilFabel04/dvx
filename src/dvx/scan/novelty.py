@@ -82,7 +82,8 @@ def _quartiles(values: np.ndarray) -> list[float]:
 
 # labels each example noise, known or learnable from its target and reference losses, then checks
 # the reference model is reliable enough. An "inconclusive" result usually keeps its counts and
-# fractions (empty if no example or no mismatched pair has finite losses): check `status` first
+# fractions (empty if no example or no mismatched pair has finite losses): check `status` first.
+# Then every label is "excluded", but n_excluded counts only examples with a missing loss.
 def classify(
     target: list[float],
     reference: list[float],
@@ -118,7 +119,7 @@ def classify(
             fractions={},
             noise_threshold=None,
             **params,
-            n_excluded=len(t),
+            n_excluded=excluded[0],
             n_pairs_excluded=excluded[1],
             reliability=None,
             loss_quartiles=None,

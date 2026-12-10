@@ -195,7 +195,7 @@ def _per_benchmark_table(impact: dict) -> list[str]:
 
 
 # the paragraphs for the novelty check (known, learnable or noise examples), or why it
-# could not give a result; used in the Data checks section of the report
+# could not give a result; the reference model line shows even when there is no threshold
 def _novelty_lines(novelty: dict) -> list[str]:
     """Paragraphs: the bucket mix only when the gate passed, else the reason; either way the
     reliability, reference, thresholds, loss quartiles and example items."""
@@ -222,14 +222,16 @@ def _novelty_lines(novelty: dict) -> list[str]:
             f"(gate: at least {rel['min_paired_discrimination']:.2f})."
         )
     ref = novelty.get("reference")
-    if ref and novelty.get("noise_threshold") is not None:
-        out.append(
-            f"Reference model: {ref['id']} (revision {ref['revision']}). Thresholds: known "
-            f"margin {novelty['known_margin']:.2f} nats per token; noise threshold "
-            f"{novelty['noise_threshold']:.2f} nats per token (the "
-            f"{_ordinal(novelty['noise_percentile'])} percentile of mismatched-pair reference "
-            "loss)."
-        )
+    if ref:
+        line = f"Reference model: {ref['id']} (revision {ref['revision']})."
+        if novelty.get("noise_threshold") is not None:
+            line += (
+                f" Thresholds: known margin {novelty['known_margin']:.2f} nats per token; "
+                f"noise threshold {novelty['noise_threshold']:.2f} nats per token (the "
+                f"{_ordinal(novelty['noise_percentile'])} percentile of mismatched-pair "
+                "reference loss)."
+            )
+        out.append(line)
     q = novelty.get("loss_quartiles")
     if q:
         t, r = (" / ".join(f"{v:.2f}" for v in q[k]) for k in ("target", "reference"))
