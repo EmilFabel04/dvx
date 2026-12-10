@@ -11,7 +11,7 @@ from dvx.config import PROFILES
 from dvx.data import DatasetFormatError, Example, fingerprint
 from dvx.errors import DvxUserError
 from dvx.evals.registry import MCQItem, get_suite
-from dvx.record import read_corpus
+from dvx.record import read_corpus, step_provenance
 from dvx.run import pipeline
 from dvx.run.pipeline import RunRequest, resume_run, run_scan, start_run
 from dvx.scan.calibration import CalibrationSet, CalibrationUnavailable, calibration_sha256
@@ -564,3 +564,58 @@ def test_control_step_saves_the_rows_it_trained_on(tmp_path, monkeypatch):
     trained = finetunes[1][2]  # finetune_lora's examples; tuned runs first, then control
     assert step["control_lines"] == [e.line for e in trained] == list(range(1, 9))
     assert step["control_fingerprint"] == fingerprint(trained)
+
+
+def test_each_step_records_where_it_ran(tmp_path):
+    req = make_request(tmp_path)
+    rec = start_run(req, **overrides())
+    out = run_dir(req, rec)
+    expected = step_provenance("cpu")
+    for path in (out / "steps").glob("*.json"):
+        assert json.loads(path.read_text())["_provenance"] == expected, path.name
+    for name, step in rec.compute["steps"].items():
+        assert step == {"wall_seconds": step["wall_seconds"], **expected}, name
+    assert json.loads((out / "request.json").read_text())["provenance"] == expected
+    for section in ("duplicates", "contamination"):  # step keys starting "_" stay out of results
+        assert not any(k.startswith("_") for k in rec.results[section]), section
+    assert "different code, hardware or library versions" not in (out / "report.md").read_text()
+
+
+def test_resume_of_a_run_started_before_schema_3(tmp_path, capsys):
+    req = make_request(tmp_path)
+    rec = start_run(req, **overrides())
+    out = run_dir(req, rec)
+    for path in (out / "steps").glob("*.json"):
+        step = json.loads(path.read_text())
+        for key in ("_provenance", "control_lines", "control_fingerprint"):
+            step.pop(key, None)
+        path.write_text(json.dumps(step))
+    request = json.loads((out / "request.json").read_text())
+    request.pop("provenance")
+    request["engine"].pop("diff_sha256")
+    (out / "request.json").write_text(json.dumps(request))
+    (out / "record.json").unlink()
+    (req.home / "corpus.jsonl").write_text("")
+    capsys.readouterr()
+    resumed = resume_run(rec.run_id, req.home, **overrides())
+    assert "warning" not in capsys.readouterr().err
+    assert resumed.results == rec.results
+    assert all(s["device"] is None for s in resumed.compute["steps"].values())
+
+
+def test_resume_warns_when_the_hardware_or_libraries_changed(tmp_path, monkeypatch, capsys):
+    req = make_request(tmp_path)
+    rec = run_scan(req, **overrides())
+    (run_dir(req, rec) / "record.json").unlink()
+    real = pipeline.step_provenance
+    torch_then = real("cpu")["torch"]
+    monkeypatch.setattr(
+        pipeline, "step_provenance", lambda device: {**real(device), "torch": "0.0.0"}
+    )
+    capsys.readouterr()
+    resume_run(rec.run_id, req.home, **overrides())
+    err = capsys.readouterr().err
+    assert (
+        f"dvx: warning: run {rec.run_id} was started with torch {torch_then}, now torch 0.0.0"
+        in err
+    )

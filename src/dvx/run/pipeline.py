@@ -49,6 +49,7 @@ from dvx.evals.stats import (
 )
 from dvx.models import count_params, load_model, model_info, pick_device, release
 from dvx.record import (
+    PROVENANCE_KEYS,
     SCHEMA_VERSION,
     RunRecord,
     append_to_corpus,
@@ -57,6 +58,7 @@ from dvx.record import (
     new_run_id,
     read_corpus,
     save_record,
+    step_provenance,
 )
 from dvx.report import render_report
 from dvx.run.steps import cached_step, write_json_atomic
@@ -124,6 +126,7 @@ class _Run:
     device: str
     calibration_fetcher: CalibrationFetcher
     control_loader: ControlLoader
+    provenance: dict  # where this run's new steps run: device, dvx commit, library versions
     outputs: dict[str, dict] = field(default_factory=dict)
     reference_revision: str | None = None  # resolved when the reference step runs
 
@@ -138,9 +141,9 @@ class _Run:
         return self.profile.seeds[0]
 
     # runs one step through cached_step, so a resumed run reuses finished steps, and keeps
-    # its output in run.outputs for the later steps and the record
+    # its output in run.outputs for the later steps and the record; new steps save run.provenance
     def step(self, name: str, fn: Callable[[], dict]) -> dict:
-        self.outputs[name] = cached_step(self.dir, name, fn)
+        self.outputs[name] = cached_step(self.dir, name, fn, provenance=self.provenance)
         return self.outputs[name]
 
 
@@ -198,7 +201,8 @@ def run_scan(
 
 
 # used by `dvx resume`: rebuilds the run from request.json, refuses if the suite version
-# or a profile override differs, then runs _execute so only unfinished steps are redone
+# or a profile override differs, warns if the code or setup changed, then runs _execute so
+# only unfinished steps are redone
 def resume_run(
     run_id: str,
     home: Path,
@@ -249,11 +253,12 @@ def resume_run(
         control_loader=control_loader,
         device=device,
     )
+    _warn_if_setup_changed(run_id, saved.get("provenance"), run.provenance)
     return _execute(run)
 
 
 # starts a fresh run for start_run and run_scan: loads the data, makes a new run id, saves
-# request.json, then hands over to _execute
+# request.json (with where the run starts), then hands over to _execute
 def _new_run(req: RunRequest, *, scan_only: bool, now: datetime | None, **resolve) -> RunRecord:
     examples = load_examples(req.data_path)  # first, so format errors fail before any loading
     now = now or datetime.now(UTC)
@@ -267,6 +272,7 @@ def _new_run(req: RunRequest, *, scan_only: bool, now: datetime | None, **resolv
         "request": _request_to_json(run.req),
         "suite_version": run.suite.version,  # resume refuses another version's cached evals
         "engine": engine_source(),
+        "provenance": run.provenance,
     }
     write_json_atomic(run.dir / "request.json", request, indent=2)
     return _execute(run)
@@ -290,8 +296,28 @@ def _warn_if_engine_changed(run_id: str, started: dict) -> None:
         )
 
 
+# the setup fields whose change on resume is worth a warning (the dvx commit has its own)
+_SETUP_KEYS = ("device", "device_name", "torch", "transformers", "peft")
+
+
+# called on resume only: warns if the device or a library version differs from when the run
+# started; a run saved without provenance (before schema 3) stays quiet
+def _warn_if_setup_changed(run_id: str, started: dict | None, now: dict) -> None:
+    if not started:
+        return
+    changed = [k for k in _SETUP_KEYS if started.get(k) != now.get(k)]
+    if changed:
+        before = ", ".join(f"{k} {started.get(k)}" for k in changed)
+        after = ", ".join(f"{k} {now.get(k)}" for k in changed)
+        print(
+            f"dvx: warning: run {run_id} was started with {before}, now {after}; "
+            "its cached steps ran on the earlier setup.",
+            file=sys.stderr,
+        )
+
+
 # builds the _Run for a new or resumed run: picks the profile, loads the benchmark items
-# and few-shot examples (shots stay empty for a scan) and picks the device
+# and few-shot examples (shots stay empty for a scan), picks the device and records its setup
 def _prepare(
     req: RunRequest,
     run_id: str,
@@ -316,6 +342,7 @@ def _prepare(
         items = load_suite_items(suite)
     if shots is None:
         shots = {} if scan_only else load_suite_shots(suite, items)
+    device = device or pick_device()
     return _Run(
         req=req,
         run_id=run_id,
@@ -327,9 +354,10 @@ def _prepare(
         suite=suite,
         items=items,
         shots=shots,
-        device=device or pick_device(),
+        device=device,
         calibration_fetcher=calibration_fetcher,
         control_loader=control_loader,
+        provenance=step_provenance(device),
     )
 
 
@@ -658,9 +686,10 @@ def _evaluate(run: _Run, model, tok) -> dict:
 # --- assembly -------------------------------------------------------------------------
 
 
-# drops the timing key from a step's output so it is not copied into the results
+# drops the keys starting with "_" (timing, provenance) from a step's output so they are
+# not copied into the results
 def _public(out: dict) -> dict:
-    return {k: v for k, v in out.items() if k != "_wall_seconds"}
+    return {k: v for k, v in out.items() if not k.startswith("_")}
 
 
 # returns why novelty can't be checked (no reference, or under 2 examples), or None if
@@ -784,12 +813,17 @@ def _evaluation(run: _Run) -> dict | None:
     }
 
 
-# lists the time each step took and totals the training tokens and FLOPs, for the record
+# lists the time each step took and where it ran (None for a step saved without that), and
+# totals the training tokens and FLOPs, for the record
 def _compute(run: _Run) -> dict:
     trained = [out["train"] for out in run.outputs.values() if "train" in out]
     return {
         "steps": {
-            name: {"wall_seconds": out["_wall_seconds"]} for name, out in run.outputs.items()
+            name: {
+                "wall_seconds": out["_wall_seconds"],
+                **{k: out.get("_provenance", {}).get(k) for k in PROVENANCE_KEYS},
+            }
+            for name, out in run.outputs.items()
         },
         "tokens_trained_total": sum(t["tokens_trained"] for t in trained),
         "est_flops_total": sum(t["est_flops"] for t in trained),

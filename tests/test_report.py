@@ -443,3 +443,23 @@ def test_reference_line_shows_without_a_noise_threshold():
     r = render_report(rec)
     assert "Reference model: Qwen/Qwen3-1.7B-Base (revision refrev456)." in r
     assert "Thresholds:" not in r
+
+
+MIXED = (
+    "Steps of this run ran on different code, hardware or library versions; "
+    "see compute.steps in record.json."
+)
+
+
+def test_report_flags_steps_that_ran_on_different_setups():
+    assert MIXED not in render_report(sample_record())  # schema 2: steps hold only wall_seconds
+    same = {
+        "a": {"wall_seconds": 1.0, "device": "cuda"},
+        "b": {"wall_seconds": 2.0, "device": "cuda"},
+    }
+    assert MIXED not in render_report(sample_record(compute={"steps": same}))
+    mixed = {
+        "a": {"wall_seconds": 1.0, "device": "cuda"},
+        "b": {"wall_seconds": 2.0, "device": "mps"},
+    }
+    assert MIXED in render_report(sample_record(compute={"steps": mixed}))

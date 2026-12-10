@@ -39,3 +39,10 @@ def test_failed_step_writes_nothing(tmp_path):
         cached_step(tmp_path, "x", boom)
     assert not (tmp_path / "steps" / "x.json").exists()
     assert cached_step(tmp_path, "x", lambda: {"x": 3})["x"] == 3
+
+
+def test_cached_step_saves_the_provenance_it_is_given(tmp_path):
+    out = cached_step(tmp_path, "a", lambda: {"x": 1}, provenance={"device": "cpu"})
+    saved = json.loads((tmp_path / "steps" / "a.json").read_text())
+    assert saved["_provenance"] == out["_provenance"] == {"device": "cpu"}
+    assert "_provenance" not in cached_step(tmp_path, "b", lambda: {"x": 1})

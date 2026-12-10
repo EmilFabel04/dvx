@@ -17,13 +17,17 @@ def write_json_atomic(path: Path, obj: object, *, indent: int | None = None) -> 
     os.replace(tmp, path)
 
 
-# runs one pipeline step, or reuses its saved result when a resumed run already finished it
-def cached_step(run_dir: Path, name: str, fn: Callable[[], dict]) -> dict:
+# runs one pipeline step, or reuses its saved result when a resumed run already finished it;
+# a new result also saves the time it took and, if given, where it ran
+def cached_step(
+    run_dir: Path, name: str, fn: Callable[[], dict], provenance: dict | None = None
+) -> dict:
     """Return the saved output of step `name`, or run `fn` and save its output.
 
     Only a complete `steps/{name}.json` counts: output is written to a `.tmp` file
     and moved into place with `os.replace`, so an interrupted write is never read.
-    The saved output gains `"_wall_seconds"`, the time `fn` took. One progress line
+    The saved output gains `"_wall_seconds"`, the time `fn` took, and, when `provenance`
+    is given, `"_provenance"`, where the step ran. One progress line
     goes to stderr when a step starts, finishes (with its wall time) or is cached.
     """
     steps = Path(run_dir) / "steps"
@@ -35,6 +39,8 @@ def cached_step(run_dir: Path, name: str, fn: Callable[[], dict]) -> dict:
     start = time.perf_counter()
     out = dict(fn())
     out["_wall_seconds"] = time.perf_counter() - start
+    if provenance is not None:
+        out["_provenance"] = provenance
     steps.mkdir(parents=True, exist_ok=True)
     write_json_atomic(path, out)
     _progress(f"step {name} finished in {out['_wall_seconds']:.1f} s")

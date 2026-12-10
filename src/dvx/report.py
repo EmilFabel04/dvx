@@ -324,10 +324,24 @@ def _chance_notes(record: dict) -> list[str]:
     return lines
 
 
-# collects the contamination and truncation warnings that apply to this run
+# says when the steps of a resumed run ran on different code, hardware or libraries (their
+# compute.steps entries differ apart from the time); None otherwise, and for older records
+def _provenance_line(record: dict) -> str | None:
+    steps = (record.get("compute") or {}).get("steps") or {}
+    setups = [{k: v for k, v in s.items() if k != "wall_seconds"} for s in steps.values()]
+    if all(s == setups[0] for s in setups):
+        return None
+    return (
+        "Steps of this run ran on different code, hardware or library versions; "
+        "see compute.steps in record.json."
+    )
+
+
+# collects the contamination, truncation and mixed-setup warnings that apply to this run
 def _warnings(record: dict) -> list[str]:
     lines = (
         _contamination_warning(record),
+        _provenance_line(record),
         _truncation_line(record),
         _eval_truncation_line(record),
     )
