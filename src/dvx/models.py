@@ -10,14 +10,13 @@ from transformers import AutoModelForCausalLM, AutoTokenizer, PreTrainedModel
 from transformers.tokenization_utils_base import PreTrainedTokenizerBase
 
 
-# this is what dvx knows about the model, modelid, revision, family, params, reference,
+# this is what dvx knows about the model, modelid, revision, family, reference,
 # unseen_after, pretrain_tokens
 @dataclass(frozen=True)
 class ModelInfo:
     model_id: str
     revision: str | None
     family: str
-    params_b: float | None
     reference_id: str | None
     unseen_after: date | None
     pretrain_tokens: float | None
@@ -26,7 +25,7 @@ class ModelInfo:
 # The Qwen3 family of models, which are pretrained and post-trained checkpoints. The base
 # checkpoints are registered, but the post-trained ones are not, because they score answer style
 # rather than content, which breaks the novelty comparison and letter scoring.
-def _qwen3_base(size: str, revision: str, params_b: float, reference: str | None) -> ModelInfo:
+def _qwen3_base(size: str, revision: str, reference: str | None) -> ModelInfo:
     """A Qwen3 pretrained (Base) checkpoint. Post-trained Qwen3 checkpoints are not
     registered: they score answer style rather than content, which breaks the novelty
     comparison and letter scoring."""
@@ -34,7 +33,6 @@ def _qwen3_base(size: str, revision: str, params_b: float, reference: str | None
         model_id=f"Qwen/Qwen3-{size}-Base",
         revision=revision,
         family="qwen3",
-        params_b=params_b,
         reference_id=f"Qwen/Qwen3-{reference}-Base" if reference else None,
         unseen_after=date(2025, 5, 1),
         pretrain_tokens=36e12,
@@ -44,10 +42,10 @@ def _qwen3_base(size: str, revision: str, params_b: float, reference: str | None
 REGISTRY: dict[str, ModelInfo] = {
     info.model_id: info
     for info in (
-        _qwen3_base("0.6B", "da87bfb608c14b7cf20ba1ce41287e8de496c0cd", 0.6, "1.7B"),
-        _qwen3_base("1.7B", "ea980cb0a6c2ae4b936e82123acc929f1cec04c1", 1.7, "4B"),
-        _qwen3_base("4B", "906bfd4b4dc7f14ee4320094d8b41684abff8539", 4.0, "8B"),
-        _qwen3_base("8B", "49e3418fbbbca6ecbdf9608b4d22e5a407081db4", 8.0, None),
+        _qwen3_base("0.6B", "da87bfb608c14b7cf20ba1ce41287e8de496c0cd", "1.7B"),
+        _qwen3_base("1.7B", "ea980cb0a6c2ae4b936e82123acc929f1cec04c1", "4B"),
+        _qwen3_base("4B", "906bfd4b4dc7f14ee4320094d8b41684abff8539", "8B"),
+        _qwen3_base("8B", "49e3418fbbbca6ecbdf9608b4d22e5a407081db4", None),
     )
 }
 
@@ -57,7 +55,7 @@ REGISTRY: dict[str, ModelInfo] = {
 def model_info(model_id: str) -> ModelInfo:
     if model_id in REGISTRY:
         return REGISTRY[model_id]
-    return ModelInfo(model_id, None, "unknown", None, None, None, None)
+    return ModelInfo(model_id, None, "unknown", None, None, None)
 
 
 # picks where to run in this order: CUDA(GPU), MPS(Apple Silicon GPU), CPU

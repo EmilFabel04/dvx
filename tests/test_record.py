@@ -44,8 +44,8 @@ def make_record(run_id="20261030-210509-abcdef01"):
     )
 
 
-def test_schema_v2_and_v1_records_still_load():
-    assert SCHEMA_VERSION == 2
+def test_schema_3_and_older_records_still_load():
+    assert SCHEMA_VERSION == 3
     v1 = asdict(make_record())
     del v1["evaluation"]  # schema 1 records predate the field
     v1["schema_version"] = 1

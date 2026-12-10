@@ -17,7 +17,7 @@ from typing import Literal
 import dvx
 from dvx.errors import DvxUserError
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 _PACKAGE_DIR = Path(dvx.__file__).resolve().parent
 
 
@@ -25,6 +25,10 @@ _PACKAGE_DIR = Path(dvx.__file__).resolve().parent
 # record.json
 @dataclass
 class RunRecord:
+    """One run's saved record. Schema 3 adds dataset.control, model.pretrain_tokens, per-step
+    provenance in compute.steps and env.dvx_diff_sha256. Check results.novelty.status
+    before using its fractions."""
+
     schema_version: int
     run_id: str
     created_at: str

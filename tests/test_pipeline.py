@@ -8,9 +8,10 @@ import pytest
 from conftest import TINY, TINY_REV
 
 from dvx.config import PROFILES
-from dvx.data import DatasetFormatError, Example, fingerprint
+from dvx.data import DOLLY_ID, DOLLY_REVISION, DatasetFormatError, Example, fingerprint
 from dvx.errors import DvxUserError
 from dvx.evals.registry import MCQItem, get_suite
+from dvx.models import ModelInfo
 from dvx.record import read_corpus, step_provenance
 from dvx.run import pipeline
 from dvx.run.pipeline import RunRequest, resume_run, run_scan, start_run
@@ -357,6 +358,7 @@ def test_baseline_stop(tmp_path):
     )
     assert rec.status == "stopped_baseline"
     assert rec.dataset["n_trained"] is None
+    assert rec.dataset["control"] is None
     assert set(rec.results) == {"duplicates", "contamination", "novelty", "exposure", "baseline"}
     out = run_dir(req, rec)
     assert not (out / "steps" / "tuned_s0.json").exists()
@@ -581,6 +583,29 @@ def test_each_step_records_where_it_ran(tmp_path):
     assert "different code, hardware or library versions" not in (out / "report.md").read_text()
 
 
+def test_record_names_the_control_set(tmp_path):
+    rec = start_run(make_request(tmp_path), **overrides())
+    assert rec.schema_version == 3
+    assert rec.dataset["control"] == {
+        "id": DOLLY_ID,
+        "revision": DOLLY_REVISION,
+        "seed": 0,
+        "n": 8,
+        "fingerprint": fingerprint(fake_control(8, 0)),
+    }
+    assert rec.model["pretrain_tokens"] is None  # the tiny model isn't in the registry
+
+
+def test_no_control_set_without_a_control_arm(tmp_path):
+    assert run_scan(make_request(tmp_path), **overrides()).dataset["control"] is None
+
+
+def test_record_takes_pretraining_tokens_from_the_registry(tmp_path, monkeypatch):
+    info = ModelInfo(TINY, TINY_REV, "test", TINY, date(2024, 1, 1), 1e12)
+    monkeypatch.setattr(pipeline, "model_info", lambda model_id: info)
+    assert run_scan(make_request(tmp_path), **overrides()).model["pretrain_tokens"] == 1e12
+
+
 def test_resume_of_a_run_started_before_schema_3(tmp_path, capsys):
     req = make_request(tmp_path)
     rec = start_run(req, **overrides())
@@ -601,6 +626,9 @@ def test_resume_of_a_run_started_before_schema_3(tmp_path, capsys):
     assert "warning" not in capsys.readouterr().err
     assert resumed.results == rec.results
     assert all(s["device"] is None for s in resumed.compute["steps"].values())
+    assert (
+        resumed.dataset["control"]["fingerprint"] is None and resumed.dataset["control"]["n"] == 8
+    )
 
 
 def test_resume_warns_when_the_hardware_or_libraries_changed(tmp_path, monkeypatch, capsys):

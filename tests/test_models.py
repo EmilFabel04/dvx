@@ -17,7 +17,8 @@ def test_registry_qwen3_base():
     i = model_info("Qwen/Qwen3-0.6B-Base")
     assert i.reference_id == "Qwen/Qwen3-1.7B-Base" and i.unseen_after == date(2025, 5, 1)
     assert i.revision == "da87bfb608c14b7cf20ba1ce41287e8de496c0cd"
-    assert (i.family, i.params_b, i.pretrain_tokens) == ("qwen3", 0.6, 36e12)
+    assert (i.family, i.pretrain_tokens) == ("qwen3", 36e12)
+    assert not hasattr(i, "params_b")
 
 
 def test_registry_holds_only_pinned_base_checkpoints():

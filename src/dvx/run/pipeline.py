@@ -27,7 +27,15 @@ from transformers.tokenization_utils_base import PreTrainedTokenizerBase
 import dvx
 from dvx.config import PROFILES, Profile, ScanConfig, TrainConfig
 from dvx.contamination import find_contamination
-from dvx.data import Example, fingerprint, load_control_examples, load_examples, sample_examples
+from dvx.data import (
+    DOLLY_ID,
+    DOLLY_REVISION,
+    Example,
+    fingerprint,
+    load_control_examples,
+    load_examples,
+    sample_examples,
+)
 from dvx.errors import DvxUserError
 from dvx.evals.registry import (
     LETTERS,
@@ -830,6 +838,21 @@ def _compute(run: _Run) -> dict:
     }
 
 
+# says which Dolly rows the control arm trained on, for the record; None if the run has no control
+# step. The fingerprint is None for a run resumed from before it was saved with the step.
+def _control_record(run: _Run) -> dict | None:
+    out = run.outputs.get(f"control_s{run.seed}")
+    if out is None:
+        return None
+    return {
+        "id": DOLLY_ID,
+        "revision": DOLLY_REVISION,
+        "seed": SEED,
+        "n": out["train"]["n_examples"],
+        "fingerprint": out.get("control_fingerprint"),
+    }
+
+
 # last call of every run: builds the RunRecord, writes the report, adds it to the corpus
 # and saves record.json last, so a half-finished run is never counted as done
 def _finish(run: _Run, status: str, results: dict, ds: dict, target: dict) -> RunRecord:
@@ -852,12 +875,14 @@ def _finish(run: _Run, status: str, results: dict, ds: dict, target: dict) -> Ru
             "n_trained": len(ds["train_lines"]) if status == "complete" else None,
             "declared_type": req.declared_type,
             "declared_date_range": _date_range(req),
+            "control": _control_record(run),
         },
         model={
             "id": req.model_id,
             "revision": req.revision,
             "params": target["n_params"],
             "family": model_info(req.model_id).family,
+            "pretrain_tokens": model_info(req.model_id).pretrain_tokens,
             "reference_id": req.reference_id,
             "reference_revision": run.reference_revision,
             "unseen_after": req.unseen_after.isoformat() if req.unseen_after else None,
