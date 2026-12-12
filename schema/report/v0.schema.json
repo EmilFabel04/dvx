@@ -1,0 +1,231 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:dvx:schema:report:v0",
+  "title": "dvx report, format version 0 (draft)",
+  "type": "object",
+  "required": ["format_version", "kind", "measurement_version", "created_at", "dvx", "model", "tests", "recipe", "includes_example_text", "sections", "compute"],
+  "properties": {
+    "format_version": { "const": "0" },
+    "kind": { "enum": ["test", "validate"] },
+    "measurement_version": { "type": "string" },
+    "created_at": { "type": "string" },
+    "dvx": {
+      "type": "object",
+      "required": ["version", "commit"],
+      "properties": { "version": { "type": "string" }, "commit": { "type": ["string", "null"] } }
+    },
+    "model": {
+      "type": "object",
+      "required": ["base_model", "params"],
+      "properties": {
+        "base_model": { "type": ["string", "null"] },
+        "params": { "type": ["number", "null"] }
+      },
+      "oneOf": [
+        {
+          "required": ["source", "repo", "commit"],
+          "properties": { "source": { "const": "hf" }, "repo": { "type": "string" }, "commit": { "type": "string" } }
+        },
+        {
+          "required": ["source", "fingerprint"],
+          "properties": { "source": { "const": "local" }, "fingerprint": { "type": "string" } }
+        }
+      ]
+    },
+    "dataset": {
+      "type": "object",
+      "required": ["name", "fingerprint", "rows_total", "rows_after_dedup", "rows_trained", "declared_type", "date_range"],
+      "properties": {
+        "name": { "type": "string" },
+        "fingerprint": { "type": "string" },
+        "rows_total": { "type": "integer", "minimum": 0 },
+        "rows_after_dedup": { "type": "integer", "minimum": 0 },
+        "rows_trained": { "type": "integer", "minimum": 0 },
+        "declared_type": { "type": ["string", "null"] },
+        "date_range": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["from", "to"],
+              "properties": { "from": { "type": "string" }, "to": { "type": "string" } }
+            }
+          ]
+        }
+      }
+    },
+    "tests": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "fingerprint", "n_questions", "n_choices", "group"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "fingerprint": { "type": "string" },
+          "n_questions": { "type": "integer", "minimum": 0 },
+          "n_choices": { "type": "integer", "minimum": 0 },
+          "group": { "enum": ["target", "related", "unrelated"] }
+        }
+      }
+    },
+    "control": {
+      "type": "object",
+      "required": ["name", "fingerprint", "matched_by"],
+      "properties": {
+        "name": { "type": "string" },
+        "fingerprint": { "type": "string" },
+        "matched_by": { "enum": ["rows", "tokens"] }
+      }
+    },
+    "recipe": {
+      "type": "object",
+      "required": ["profile", "seeds", "training"],
+      "properties": {
+        "profile": { "type": "string" },
+        "seeds": { "type": "array", "items": { "type": "integer" } },
+        "training": { "type": "object" }
+      }
+    },
+    "results": {
+      "type": "object",
+      "required": ["headline", "label_rule", "per_test"],
+      "properties": {
+        "headline": {
+          "type": "object",
+          "required": ["test_id", "gain_vs_control", "gain_vs_untrained", "label", "n_runs"],
+          "properties": {
+            "test_id": { "type": "string" },
+            "gain_vs_control": { "$ref": "#/$defs/range" },
+            "gain_vs_untrained": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/range" }] },
+            "label": { "$ref": "#/$defs/label" },
+            "n_runs": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "label_rule": { "type": "string" },
+        "per_test": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["test_id", "untrained", "control", "dataset", "gain_vs_control", "label"],
+            "properties": {
+              "test_id": { "type": "string" },
+              "untrained": { "type": "number" },
+              "control": { "type": "number" },
+              "dataset": { "type": "number" },
+              "gain_vs_control": { "$ref": "#/$defs/range" },
+              "label": { "$ref": "#/$defs/label" }
+            }
+          }
+        }
+      }
+    },
+    "validate": {
+      "type": "object",
+      "required": ["passed", "planted", "shuffled"],
+      "properties": {
+        "passed": { "type": "boolean" },
+        "planted": {
+          "type": "object",
+          "required": ["gain", "detected"],
+          "properties": { "gain": { "$ref": "#/$defs/range" }, "detected": { "type": "boolean" } }
+        },
+        "shuffled": {
+          "type": "object",
+          "required": ["gain", "ignored"],
+          "properties": { "gain": { "$ref": "#/$defs/range" }, "ignored": { "type": "boolean" } }
+        }
+      }
+    },
+    "includes_example_text": { "type": "boolean" },
+    "sections": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["type", "data"],
+        "properties": { "type": { "type": "string" }, "data": { "type": "object" } },
+        "allOf": [
+          {
+            "if": { "properties": { "type": { "const": "data" } }, "required": ["type"] },
+            "then": {
+              "properties": {
+                "data": {
+                  "properties": {
+                    "example_rows": {
+                      "type": "array",
+                      "maxItems": 9,
+                      "items": {
+                        "type": "object",
+                        "required": ["group", "prompt", "response"],
+                        "properties": {
+                          "group": { "enum": ["already_knows", "can_learn", "looks_like_noise"] },
+                          "prompt": { "type": "string" },
+                          "response": { "type": "string" }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": { "properties": { "type": { "const": "questions" } }, "required": ["type"] },
+            "then": {
+              "properties": {
+                "data": {
+                  "properties": {
+                    "examples": {
+                      "type": "array",
+                      "maxItems": 40,
+                      "items": {
+                        "type": "object",
+                        "required": ["group", "question", "choices", "answer_dataset", "answer_control", "runs_right"],
+                        "properties": {
+                          "group": { "enum": ["fixed", "broken"] },
+                          "question": { "type": "string" },
+                          "choices": { "type": "array", "items": { "type": "string" } },
+                          "answer_dataset": { "type": "string" },
+                          "answer_control": { "type": "string" },
+                          "runs_right": { "type": "integer", "minimum": 0 }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "compute": {
+      "type": "object",
+      "required": ["device", "device_name", "gpu_seconds_total", "tokens_trained"],
+      "properties": {
+        "device": { "type": "string" },
+        "device_name": { "type": ["string", "null"] },
+        "gpu_seconds_total": { "type": "number", "minimum": 0 },
+        "tokens_trained": { "type": ["integer", "null"] }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "kind": { "const": "test" } }, "required": ["kind"] },
+      "then": { "required": ["dataset", "control", "results"] }
+    },
+    {
+      "if": { "properties": { "kind": { "const": "validate" } }, "required": ["kind"] },
+      "then": { "required": ["validate"] }
+    }
+  ],
+  "$defs": {
+    "range": {
+      "type": "object",
+      "required": ["value", "low", "high"],
+      "properties": { "value": { "type": "number" }, "low": { "type": "number" }, "high": { "type": "number" } }
+    },
+    "label": { "enum": ["helps", "hurts", "unclear"] }
+  }
+}
