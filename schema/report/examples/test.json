@@ -1,0 +1,251 @@
+{
+  "format_version": "0",
+  "kind": "test",
+  "measurement_version": "m1",
+  "created_at": "2026-12-10T14:32:00Z",
+  "dvx": {
+    "version": "0.3.0",
+    "commit": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+  },
+  "model": {
+    "source": "hf",
+    "repo": "acme/legal-assistant",
+    "commit": "c47710a000000000000000000000000000000000",
+    "base_model": "Qwen/Qwen3-8B",
+    "params": 8000000000
+  },
+  "dataset": {
+    "name": "support-logs-q3",
+    "fingerprint": "sha256:8888888888888888888888888888888888888888888888888888888888888888",
+    "rows_total": 12034,
+    "rows_after_dedup": 11820,
+    "rows_trained": 11820,
+    "declared_type": "customer support conversations",
+    "date_range": {
+      "from": "2026-07-01",
+      "to": "2026-09-30"
+    }
+  },
+  "tests": [
+    {
+      "id": "contract-qa",
+      "name": "contract-qa",
+      "fingerprint": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+      "n_questions": 400,
+      "n_choices": 4,
+      "group": "target"
+    },
+    {
+      "id": "case-law-qa",
+      "name": "case-law-qa",
+      "fingerprint": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+      "n_questions": 300,
+      "n_choices": 4,
+      "group": "related"
+    },
+    {
+      "id": "mmlu-5",
+      "name": "MMLU, 5 subjects",
+      "fingerprint": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+      "n_questions": 1250,
+      "n_choices": 4,
+      "group": "unrelated"
+    },
+    {
+      "id": "arc-challenge",
+      "name": "ARC Challenge",
+      "fingerprint": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+      "n_questions": 1172,
+      "n_choices": 4,
+      "group": "unrelated"
+    }
+  ],
+  "control": {
+    "name": "dvx general mix",
+    "fingerprint": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+    "matched_by": "rows"
+  },
+  "recipe": {
+    "profile": "lora-default",
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "training": {
+      "method": "lora",
+      "rank": 16,
+      "learning_rate": 0.0002,
+      "epochs": 2,
+      "max_seq_len": 2048
+    }
+  },
+  "results": {
+    "headline": {
+      "test_id": "contract-qa",
+      "gain_vs_control": {
+        "value": 2.7,
+        "low": 1.1,
+        "high": 4.3
+      },
+      "gain_vs_untrained": {
+        "value": 4,
+        "low": 2.3,
+        "high": 5.7
+      },
+      "label": "helps",
+      "n_runs": 3
+    },
+    "label_rule": "helps if the likely range of the gain is entirely above 0; hurts if entirely below 0; otherwise unclear",
+    "per_test": [
+      {
+        "test_id": "contract-qa",
+        "untrained": 61,
+        "control": 62.3,
+        "dataset": 65,
+        "gain_vs_control": {
+          "value": 2.7,
+          "low": 1.1,
+          "high": 4.3
+        },
+        "label": "helps"
+      },
+      {
+        "test_id": "case-law-qa",
+        "untrained": 54.2,
+        "control": 55,
+        "dataset": 56.1,
+        "gain_vs_control": {
+          "value": 1.1,
+          "low": -0.6,
+          "high": 2.8
+        },
+        "label": "unclear"
+      },
+      {
+        "test_id": "mmlu-5",
+        "untrained": 66.4,
+        "control": 66,
+        "dataset": 66.1,
+        "gain_vs_control": {
+          "value": 0.1,
+          "low": -1,
+          "high": 1.2
+        },
+        "label": "unclear"
+      },
+      {
+        "test_id": "arc-challenge",
+        "untrained": 71.2,
+        "control": 71.5,
+        "dataset": 71.2,
+        "gain_vs_control": {
+          "value": -0.3,
+          "low": -1.5,
+          "high": 0.9
+        },
+        "label": "unclear"
+      }
+    ]
+  },
+  "includes_example_text": true,
+  "sections": [
+    {
+      "type": "data",
+      "data": {
+        "rows": 12034,
+        "median_tokens": 186,
+        "truncated_rows": 71,
+        "duplicate_rows": 214,
+        "test_overlap": 0,
+        "buckets": {
+          "already_knows": 0.22,
+          "can_learn": 0.71,
+          "looks_like_noise": 0.07
+        },
+        "example_rows": [
+          {
+            "group": "can_learn",
+            "prompt": "Customer asks whether the auto-renewal clause can be removed in the middle of the term.",
+            "response": "The clause can be amended mid-term only by written agreement of both parties, per section 12.4 …"
+          },
+          {
+            "group": "already_knows",
+            "prompt": "What does \"force majeure\" mean in a supply contract?",
+            "response": "An event outside either party's control, such as a natural disaster, that excuses performance …"
+          },
+          {
+            "group": "looks_like_noise",
+            "prompt": "ticket 88213 re: invoice",
+            "response": "ok thanks will check w/ finance and revert"
+          }
+        ]
+      }
+    },
+    {
+      "type": "questions",
+      "data": {
+        "test_id": "contract-qa",
+        "fixed": 31,
+        "broken": 20,
+        "right_either_way": 229,
+        "wrong_either_way": 120,
+        "examples": [
+          {
+            "group": "fixed",
+            "question": "Under clause 7.2, who pays legal costs if a third-party claim arises from the supplier's negligence?",
+            "choices": [
+              "The customer",
+              "The supplier",
+              "The insurer",
+              "Split equally"
+            ],
+            "answer_dataset": "B",
+            "answer_control": "D",
+            "runs_right": 3
+          },
+          {
+            "group": "fixed",
+            "question": "Which party owns improvements to the licensed software made during the support term?",
+            "choices": [
+              "The licensor",
+              "The licensee",
+              "Both jointly",
+              "Neither"
+            ],
+            "answer_dataset": "A",
+            "answer_control": "B",
+            "runs_right": 2
+          },
+          {
+            "group": "broken",
+            "question": "Can a customer end an auto-renewing term early without paying the remaining fees, if the contract allows termination for convenience?",
+            "choices": [
+              "Yes, with 30 days notice",
+              "No, never",
+              "Only at renewal",
+              "Only with consent"
+            ],
+            "answer_dataset": "C",
+            "answer_control": "A",
+            "runs_right": 0
+          }
+        ]
+      }
+    },
+    {
+      "type": "training",
+      "data": {
+        "steps_per_run": 752,
+        "tokens_per_run": 2200000,
+        "seconds_per_run": 1080
+      }
+    }
+  ],
+  "compute": {
+    "device": "cuda",
+    "device_name": "NVIDIA GeForce RTX 5070 Ti",
+    "gpu_seconds_total": 8040,
+    "tokens_trained": 13200000
+  }
+}
